@@ -3,17 +3,17 @@
 Unicode true
 !include MUI2.nsh
 
-Name "Ocean Crab"
+Name "Cyborg Kitty"
 OutFile "${OUT}"
 ; Fixed on purpose: uninstalling deletes the whole folder.
-InstallDir "$LOCALAPPDATA\Programs\OceanCrab"
+InstallDir "$LOCALAPPDATA\Programs\CyborgKitty"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
-BrandingText "Ocean Crab ${VERSION}"
+BrandingText "Cyborg Kitty ${VERSION}"
 
-!define MUI_ICON "${__FILEDIR__}\oceancrab.ico"
-!define MUI_UNICON "${__FILEDIR__}\oceancrab.ico"
-!define MUI_FINISHPAGE_RUN "$INSTDIR\OceanCrab.exe"
+!define MUI_ICON "${__FILEDIR__}\cyborgkitty.ico"
+!define MUI_UNICON "${__FILEDIR__}\cyborgkitty.ico"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\CyborgKitty.exe"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -22,12 +22,12 @@ BrandingText "Ocean Crab ${VERSION}"
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "Spanish"
 
-!define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\OceanCrab"
+!define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\CyborgKitty"
 
-LangString InUse ${LANG_ENGLISH} "Ocean Crab is still open. Close it (and the game), then press Retry."
-LangString InUse ${LANG_SPANISH} "Ocean Crab sigue abierto. Ciérralo (y el juego también) y pulsa Reintentar."
-LangString Blocked ${LANG_ENGLISH} "OceanCrab.exe is missing after installing: an antivirus most likely blocked or removed it.$\r$\n$\r$\nAdd this folder to your antivirus exclusions and install again:$\r$\n$INSTDIR"
-LangString Blocked ${LANG_SPANISH} "Falta OceanCrab.exe después de instalar: lo más probable es que un antivirus lo bloqueara o lo quitara.$\r$\n$\r$\nAgrega esta carpeta a las exclusiones del antivirus y vuelve a instalar:$\r$\n$INSTDIR"
+LangString InUse ${LANG_ENGLISH} "Cyborg Kitty is still open. Close it (and the game), then press Retry."
+LangString InUse ${LANG_SPANISH} "Cyborg Kitty sigue abierto. Ciérralo (y el juego también) y pulsa Reintentar."
+LangString Blocked ${LANG_ENGLISH} "CyborgKitty.exe is missing after installing: an antivirus most likely blocked or removed it.$\r$\n$\r$\nAdd this folder to your antivirus exclusions and install again:$\r$\n$INSTDIR"
+LangString Blocked ${LANG_SPANISH} "Falta CyborgKitty.exe después de instalar: lo más probable es que un antivirus lo bloqueara o lo quitara.$\r$\n$\r$\nAgrega esta carpeta a las exclusiones del antivirus y vuelve a instalar:$\r$\n$INSTDIR"
 
 ; An update starts the installer while the old launcher is closing, and the
 ; game may still be running: wait until both programs can be deleted.
@@ -52,30 +52,30 @@ LangString Blocked ${LANG_SPANISH} "Falta OceanCrab.exe después de instalar: lo
 !macroend
 
 Section
-    !insertmacro WaitFree launcher "$INSTDIR\OceanCrab.exe"
-    !insertmacro WaitFree game "$INSTDIR\engine\SpongeBobNative.exe"
+    !insertmacro WaitFree launcher "$INSTDIR\CyborgKitty.exe"
+    !insertmacro WaitFree game "$INSTDIR\engine\Rengoku2Native.exe"
     RMDir /r "$INSTDIR"
     SetOutPath "$INSTDIR"
     File /r "${APP}\*"
     WriteUninstaller "$INSTDIR\Uninstall.exe"
-    CreateShortcut "$SMPROGRAMS\Ocean Crab.lnk" "$INSTDIR\OceanCrab.exe"
-    CreateShortcut "$DESKTOP\Ocean Crab.lnk" "$INSTDIR\OceanCrab.exe"
-    WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "Ocean Crab"
+    CreateShortcut "$SMPROGRAMS\Cyborg Kitty.lnk" "$INSTDIR\CyborgKitty.exe"
+    CreateShortcut "$DESKTOP\Cyborg Kitty.lnk" "$INSTDIR\CyborgKitty.exe"
+    WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "Cyborg Kitty"
     WriteRegStr HKCU "${UNINSTALL}" "DisplayVersion" "${VERSION}"
-    WriteRegStr HKCU "${UNINSTALL}" "DisplayIcon" "$INSTDIR\OceanCrab.exe"
+    WriteRegStr HKCU "${UNINSTALL}" "DisplayIcon" "$INSTDIR\CyborgKitty.exe"
     WriteRegStr HKCU "${UNINSTALL}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
     ; Antiviruses may take a new, unsigned launcher away just after it is written.
     Sleep 2000
-    IfFileExists "$INSTDIR\OceanCrab.exe" installed
+    IfFileExists "$INSTDIR\CyborgKitty.exe" installed
     MessageBox MB_OK|MB_ICONSTOP "$(Blocked)" /SD IDOK
     Abort
     installed:
 SectionEnd
 
-; The player's game and saves stay, in %LOCALAPPDATA%\OceanCrab.
+; The player's game and saves stay, in %LOCALAPPDATA%\CyborgKitty.
 Section Uninstall
-    Delete "$SMPROGRAMS\Ocean Crab.lnk"
-    Delete "$DESKTOP\Ocean Crab.lnk"
-    RMDir /r "$LOCALAPPDATA\Programs\OceanCrab"
+    Delete "$SMPROGRAMS\Cyborg Kitty.lnk"
+    Delete "$DESKTOP\Cyborg Kitty.lnk"
+    RMDir /r "$LOCALAPPDATA\Programs\CyborgKitty"
     DeleteRegKey HKCU "${UNINSTALL}"
 SectionEnd
