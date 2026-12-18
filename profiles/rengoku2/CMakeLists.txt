@@ -201,7 +201,24 @@ endif()
 set_source_files_properties(host/spongebob_menu.cpp host/spongebob_coop.cpp host/spongebob_rooms.cpp host/spongebob_discord.cpp host/spongebob_adhoc.cpp PROPERTIES
     COMPILE_DEFINITIONS "OCEANCRAB_VERSION=\"${OCEANCRAB_VERSION}\";OCEANCRAB_ROOM_SERVER=\"${oceancrab_room_server}\";OCEANCRAB_DISCORD_APP_ID=\"${oceancrab_discord_app_id}\"")
 
-# No launcher for Rengoku II yet: build with -DPSPRECOMP_PROFILE=rengoku2.
+# RENGOKU_LAUNCHER: the distributable build (packaging/appimage). Nothing from
+# the game is linked: the launcher (launcher/, CyborgKitty) compiles it on the
+# player's machine as a shared library that resolves psprecomp_core's symbols
+# from Rengoku2Native.
+option(RENGOKU_LAUNCHER "Build the Cyborg Kitty launcher, and the game to load its code at run time" OFF)
+if(RENGOKU_LAUNCHER)
+    target_compile_definitions(Rengoku2Native PRIVATE SPONGEBOB_GAME_LIBRARY=1)
+    set_target_properties(Rengoku2Native PROPERTIES ENABLE_EXPORTS ON)
+    if(WIN32)
+        # What the game's library links against (launcher/setup.cpp).
+        set_target_properties(Rengoku2Native PROPERTIES ARCHIVE_OUTPUT_NAME game-imports IMPORT_PREFIX "" IMPORT_SUFFIX ".a")
+        target_link_options(Rengoku2Native PRIVATE -Wl,--export-all-symbols)
+    else()
+        target_link_libraries(Rengoku2Native PRIVATE ${CMAKE_DL_LIBS} -Wl,--no-as-needed m)
+    endif()
+    add_subdirectory(launcher)
+    return()
+endif()
 
 # Generated AOT corpus (empty until Fase 5 runs the code generator).
 file(GLOB SPONGEBOB_GENERATED CONFIGURE_DEPENDS generated/*.cpp)
