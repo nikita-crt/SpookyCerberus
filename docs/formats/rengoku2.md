@@ -1,0 +1,79 @@
+# Rengoku II (PSP, `ULUS-10127`): file formats
+
+What Cyborg Kitty knows about Rengoku II's disc. The other pages in this folder are Ocean Crab's (SpongeBob). All integers
+are little-endian unless stated.
+
+## Layout of the disc
+
+```
+PSP_GAME/
+  PARAM.SFO, ICON0.PNG, PIC0.PNG, PIC1.PNG     the XMB's look (no ICON1.PMF, no SND0.AT3)
+  SYSDIR/EBOOT.BIN                             the program (encrypted on the disc)
+  USRDIR/DATA000.BIN                           the archive's index ("MCD3")
+  USRDIR/DATA001.BIN ... DATA005.BIN           the archive: everything else
+  USRDIR/DLL/*.prx                             Sony's libraries (ATRAC3plus, MPEG, fonts...)
+```
+
+## The archive (`DATA000.BIN`, "MCD3")
+
+Reference: `profiles/rengoku2/launcher/archive.cpp`.
+
+| Offset | Size | |
+|---|---|---|
+| 0x00 | 4 | where the entries start (0x60) |
+| 0x04 | 4 | number of parts (5) |
+| 0x08 | 4 | number of entries (3155) |
+| 0x0C | 4 | `MCD3` |
+| 0x10 | 16 × parts | the parts' file names, zero-padded (`DATA001.BIN`...) |
+
+Then 16 bytes per entry:
+
+| Offset | Size | |
+|---|---|---|
+| 0x0 | 2 | flags (always 0x8000) |
+| 0x2 | 2 | part: 0 = `DATA001.BIN` ... 4 = `DATA005.BIN` |
+| 0x4 | 4 | size |
+| 0x8 | 4 | offset in the part (a multiple of 2048) |
+| 0xC | 4 | size again (no entry is compressed) |
+
+Files have no names: the game asks for them by number. By their first bytes:
+
+| First bytes | Files | What |
+|---|---|---|
+| `00 00 00 00` | 2952 | not identified yet (many small files) |
+| `MIG.` | 46 | GIM pictures (Sony's texture format) |
+| `MSCR` | 45 | scripts |
+| `RIFF` | 44 | the music: ATRAC3plus in WAV (format 0xFFFE), 44.1 kHz stereo, all with a loop (`smpl`). Entry 13 is the title theme |
+| `PSMF` | 21 | the movies (below) |
+| `OMG.` | 21 | not identified yet |
+| `.TDL` | 12 | not identified yet |
+| PNG | 8 | pictures |
+| `PACK` | 2 | not identified yet |
+| `VAGp` | 1 | PSP ADPCM sound |
+
+## Movies (PSMF)
+
+Reference: `launcher/media.cpp` (`Movie`), `host/rengoku_mpeg.cpp` (the game's own player).
+
+Header (big-endian): `PSMF` and a version (`0014`); 0x08 where the stream starts (0x800); 0x0C its size; 0x54 and 0x5A the
+first and last time stamps, 6 bytes each at 90 kHz (the difference is the length). The stream is an MPEG-2 program stream in
+2048-byte packs: H.264 video (480 × 272, 29.97 fps) in PES packets `0xE0`, which FFmpeg's `mpeg` demuxer reads, and
+ATRAC3plus sound in private stream 1 (`0xBD`), which it does not: after the PES header come a sub-stream id and 3 more bytes,
+then frames, each behind an 8-byte header that starts `0F D0` and whose bytes 2-3 give the frame's size
+(`((b2 & 3) << 8 | b3) × 8 + 8`) and channels (`(b2 >> 2) & 7`).
+
+| Entries | What |
+|---|---|
+| 3–7 | the opening (one copy per language, same picture); the game plays 3 at boot |
+| 70–74 | "Open your eyes...": English, French, Italian, German, Spanish |
+| 75 | an A.D.A.M. in the dark, then before the round tower |
+| 76, 77 | the ending with the staff credits (twice) |
+| 78–82 | the prologue ("Could a legacy of slaughter..."): English, French, Italian, German, Spanish |
+| 83 | a trailer in Japanese, left from the Japanese release |
+| 84 | a trailer: "Hudson presents" ... "Game development by Neverland Company" |
+| 85 | the full staff credits on black |
+
+## The DLC
+
+A save folder, `PSP/SAVEDATA/ULUS10127_DATA0000` (with the underscore: the game opens `ms0:/PSP/SAVEDATA/ULUS10127%s`), with
+`R592D101.BIN`–`R592D108.BIN` (768 bytes each) and `R592D201.BIN`, `R592D202.BIN`. Not decoded yet.
