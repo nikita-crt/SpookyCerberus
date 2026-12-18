@@ -1,5 +1,24 @@
 # Changelog
 
+From 0.80.2 down, the entries are Ocean Crab's, the project Cyborg Kitty is forked from.
+
+## 0.0.1 (Cyborg Kitty)
+
+The first release: the launcher, adapted from Ocean Crab's.
+
+### Added
+- **The Cyborg Kitty launcher** (Linux AppImage): choose your Rengoku II disc image (`ULUS-10127`), give it the
+  decrypted EBOOT (it finds PPSSPP's copy by itself), and it translates and compiles the game on your computer, then
+  plays it. The DLC folder (`ULUS10127_DATA0000`) next to the disc image is copied to the game's memory stick.
+- The disc's own background and icon, and the Cyborg Kitty cat.
+- **History**: the story of Rengoku II (its making, its debt to Dante's Purgatory, its reception), from the
+  project's own research.
+- "Check for updates", from this repository's releases.
+
+### State of the game
+The game reaches its first level: logos, title screen, name entry, level 1 and the status menu, with movies and
+music. Fonts, saving, the rest of the game and the DLC itself are still to come.
+
 ## 0.80.2
 
 Online co-op and the mini games need this same version on every computer.
