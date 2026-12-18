@@ -119,6 +119,8 @@ void apply_original_experience(SpongebobConfiguration &config) {
 
     config.post = PostProcessConfiguration{};  // no effects, no custom shader
     post_process_save(config.post);
+    config.rendering.draw_distance_scale = 1u;
+    save_spongebob_setting("Rendering", "DrawDistance", "1");
 }
 
 void graphics_menu() {
@@ -127,7 +129,8 @@ void graphics_menu() {
     RenderingConfiguration &rendering = config.rendering;
 
     ImGui::SeparatorText("Original experience");
-    ImGui::TextWrapped("Play it as the PSP showed it: 480x272 with sharp pixels and the screen's grid, no effects.");
+    ImGui::TextWrapped("Play it as the PSP showed it: 480x272 with sharp pixels and the screen's grid, the original "
+                       "draw distance, no effects.");
     if (ImGui::Button("Use the original experience")) apply_original_experience(config);
 
     ImGui::SeparatorText("Rendering");
@@ -155,6 +158,18 @@ void graphics_menu() {
                     std::array<const char *, 5>{"Off", "2x", "4x", "8x", "16x"}))
         save_spongebob_setting("Rendering", "AnisotropicFiltering",
                                std::to_string(rendering.anisotropic_filtering));
+
+    ImGui::SeparatorText("Draw distance");
+    ImGui::SetNextItemWidth(200.0f);
+    if (value_combo("View distance", rendering.draw_distance_scale,
+                    std::array<std::uint32_t, 7>{1u, 2u, 4u, 8u, 16u, 32u, 64u},
+                    std::array<const char *, 7>{"1x  (original)", "2x", "4x", "8x", "16x", "32x", "64x"}))
+        save_spongebob_setting("Rendering", "DrawDistance", std::to_string(rendering.draw_distance_scale));
+    ImGui::SameLine();
+    ImGui::TextDisabled("(live)");
+    if (ImGui::IsItemHovered() || ImGui::IsItemActive())
+        ImGui::SetTooltip("Pushes the far edge of the view and the fog out, so the corridors fade\n"
+                          "farther away. Only how the picture is drawn changes, not the game.");
 
     ImGui::SeparatorText("Screen");
     {
