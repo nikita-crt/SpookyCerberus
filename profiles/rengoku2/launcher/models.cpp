@@ -330,6 +330,7 @@ void render_model(const Model &model, const ModelView &view, int width, int heig
                                            !model.textures[batch.texture].rgba.empty()
                                        ? &model.textures[batch.texture]
                                        : nullptr;
+            if (pass == 1 && texture == nullptr && view.textured) continue;  // a shadow whose texture is not on the disc
             for (std::size_t k = 0u; k + 2u < batch.triangles.size(); k += 3u) {
                 const std::uint32_t i0 = batch.triangles[k], i1 = batch.triangles[k + 1u], i2 = batch.triangles[k + 2u];
                 if (i0 >= points.size() || i1 >= points.size() || i2 >= points.size()) continue;
@@ -387,7 +388,8 @@ void render_model(const Model &model, const ModelView &view, int width, int heig
                         const auto channel = [&](int s) {
                             return (p0 * (a.colour >> s & 255u) + p1 * (b.colour >> s & 255u) + p2 * (c.colour >> s & 255u)) / 255.f;
                         };
-                        r *= channel(0) * shade, g *= channel(8) * shade, bl *= channel(16) * shade;
+                        const float lit = pass == 0 ? view.bright : 1.f;
+                        r *= std::min(1.f, channel(0) * lit) * shade, g *= std::min(1.f, channel(8) * lit) * shade, bl *= std::min(1.f, channel(16) * lit) * shade;
                         std::uint8_t *out = &rgba[(static_cast<std::size_t>(y) * width + x) * 4u];
                         if (pass == 0) {
                             stored = z;

@@ -70,6 +70,7 @@ struct ModelView {
     unsigned hidden = 0u;  // groups (Model::Batch::group) not drawn, one bit each
     bool stand = false;    // a level: on a light backdrop
     float cut = 1.f;       // levels: leave out what is above this share of the height
+    float bright = 1.f;    // the vertices' colours (the levels' baked light) times this
 };
 // Draws `model` into `rgba` (width x height, RGBA bytes); `posed`: its vertices
 // somewhere else than where the model has them (an animation).

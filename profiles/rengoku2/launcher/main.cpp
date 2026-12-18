@@ -338,7 +338,7 @@ private:
     std::string level_error_;
     std::optional<Model> level_;
     std::future<LevelLoad> level_loading_;
-    ModelView level_view_;
+    ModelView level_view_{0.6f, 0.75f, 1.25f, {0.f, 0.f}, true, true, false, 0u, true, 1.f, 2.f};
     std::string export_message_;
     fs::path export_file_;
     std::string shot_model_;  // CYBORGKITTY_SHOT_MODELS
@@ -1668,6 +1668,7 @@ void Window::levels_tab() {
         level_view_ = ModelView{};
         level_view_.pitch = 0.75f, level_view_.zoom = 1.25f, level_view_.stand = true;
         level_view_.textured = kept.textured, level_view_.lighting = kept.lighting, level_view_.hidden = kept.hidden;
+        level_view_.bright = kept.bright;
         model_dirty_ = true;
     }
     const ImGuiViewport *view = ImGui::GetMainViewport();
@@ -1705,6 +1706,10 @@ void Window::levels_tab() {
         ImGui::SameLine();
         changed |= ImGui::Checkbox("Wireframe", &level_view_.wireframe);
         ImGui::SameLine();
+        bool bright = level_view_.bright > 1.f;
+        if (ImGui::Checkbox("Bright", &bright)) level_view_.bright = bright ? 2.f : 1.f, changed = true;
+        ImGui::SetItemTooltip("The levels' light is baked into their vertices, dim; the PSP usually draws it twice as bright.\nUntick to see it as stored.");
+        ImGui::SameLine();
         ImGui::SetNextItemWidth(150 * scale_);
         changed |= ImGui::SliderFloat("##cut", &level_view_.cut, 0.05f, 1.f, level_view_.cut >= 1.f ? "Cut: off" : "Cut: %.2f");
         ImGui::SetItemTooltip("Cut away the top: leaves out what is above that height, like a roof\nlifted off a model.");
@@ -1714,6 +1719,7 @@ void Window::levels_tab() {
             level_view_ = ModelView{};
             level_view_.pitch = 0.75f, level_view_.zoom = 1.25f, level_view_.stand = true;
             level_view_.hidden = kept.hidden, level_view_.textured = kept.textured, level_view_.lighting = kept.lighting;
+            level_view_.bright = kept.bright;
             changed = true;
         }
         if (ImGui::Button("Export for Blender")) export_model(*level_, name, level_view_.hidden);
