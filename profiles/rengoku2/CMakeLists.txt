@@ -35,6 +35,7 @@ set(SPONGEBOB_HOST_SOURCES
     host/rengoku_atrac.cpp
     host/rengoku_mpeg.cpp
     host/rengoku_utility.cpp
+    host/rengoku_font.cpp
 )
 
 add_executable(Rengoku2Native ${SPONGEBOB_HOST_SOURCES})
@@ -178,6 +179,7 @@ target_include_directories(Rengoku2Native BEFORE PRIVATE ${CMAKE_CURRENT_BINARY_
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/host/ge_gpu_backend_vulkan.cpp
     PROPERTIES OBJECT_DEPENDS ${SPONGEBOB_GE_SPV_HEADER})
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/host/spongebob_subtitles.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/host/rengoku_font.cpp
     PROPERTIES OBJECT_DEPENDS ${SPONGEBOB_FONT_HEADER})
 
 # Online co-op compares both computers' memory: no fused multiply-add in host code that writes it.
