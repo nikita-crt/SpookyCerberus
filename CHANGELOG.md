@@ -2,6 +2,12 @@
 
 From 0.80.2 down, the entries are Ocean Crab's, the project Cyborg Kitty is forked from.
 
+## 0.1.6 (Cyborg Kitty)
+
+### Fixed
+- The **Windows installer** is back: 0.1.5's build for Windows failed, so that release only had the Linux AppImage.
+  Everything 0.1.5 brought (keyboard controls, no blue hexagons or ghost robots, music at its real speed) is in it.
+
 ## 0.1.5 (Cyborg Kitty)
 
 ### Added
