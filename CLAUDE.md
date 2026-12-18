@@ -93,4 +93,16 @@ funcionaran (nivel en ~2400) ya no sirven.
   SpongeBob (trucos, co-op, niveles, distancia de dibujo, 60 fps, cámara con stick...) se quitó: su código usaba
   direcciones de SpongeBob. Modo foto sí (cámara libre), sin congelar el mundo. Datos en `~/.local/share/cyborgkitty`.
 - Guardar funciona (terminal → Load Data → Continue Game); `ms0:` de getstat/open va a la tarjeta, como el diálogo.
-- Falta: `sceLibFont`, el resto del juego; OSK interactivo.
+- **Grabaciones** (`PSPRECOMP_INPUT_RECORD/REPLAY`): el nombre del jugador cambia la partida; reproducir con el mismo
+  `PSPRECOMP_PLAYER_NAME` (si no, se desincroniza tras la pantalla del nombre). `~/rengoku_run2.bin` (con
+  `PSPRECOMP_PLAYER_NAME=TUNOMBRE` y tarjeta vacía) llega al piso 2, el jefe, guarda 3 veces, Gallery y Official Site.
+- Título (con partida): Continue Game / Purgatorium Mode / Gallery / Official Site (START en el título abre el menú).
+  **Official Site** abre el sitio archivado (`web.archive.org/.../rengoku.jp/psp/top/`, el de `/en/top` nunca se
+  archivó) con xdg-open (SDL_OpenURL decía que sí sin abrir nada); `PSPRECOMP_OFFICIAL_SITE=<url>|off`, apagado en
+  corridas de prueba. Antes inicia la pila de internet (`sceNetInet`/Resolver/Apctl/Ssl/Http, stubs en `rengoku_utility.cpp`)
+  y borra su heap principal (FPL de 20 MiB) para darle 12 al navegador: el arena de usuario ahora **devuelve memoria**
+  (`allocate_user_range`/`free_user_range`, FPL y particiones; sin espacio = `NO_MEMORY`).
+- **Purgatorium Mode = multijugador ad hoc** (grupo `REN592US`). `sceLibFont` en `rengoku_font.cpp` (Roboto con
+  stb_truetype; `PSPRECOMP_FONT_LOG`). Ad hoc: `sceNetAdhocctlConnect`, GetState/GetParameter/GetNameByAddr; el cuadro de
+  mensaje pasa solo de Init a Visible. **Falta para jugar con alguien: PTP (TCP ad hoc) y GameMode** (hoy "not available").
+- Falta: PTP y GameMode (multijugador), el resto del juego; OSK interactivo.
