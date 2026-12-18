@@ -68,7 +68,7 @@ struct ModelView {
     bool lighting = true;
     bool wireframe = false;
     unsigned hidden = 0u;  // groups (Model::Batch::group) not drawn, one bit each
-    bool stand = false;    // a model (light backdrop), not a level
+    bool stand = false;    // a level: on a light backdrop
     float cut = 1.f;       // levels: leave out what is above this share of the height
 };
 // Draws `model` into `rgba` (width x height, RGBA bytes); `posed`: its vertices

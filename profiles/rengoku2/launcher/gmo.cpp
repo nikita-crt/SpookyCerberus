@@ -241,8 +241,8 @@ std::optional<Model> decode_gmo(const std::uint8_t *data, std::size_t size, cons
             for (const Block &c : children(b)) {
                 if (c.kind == 0x8012u && c.size > 8u)
                     name.assign(reinterpret_cast<const char *>(c.args()), strnlen(reinterpret_cast<const char *>(c.args()), c.size - 8u));
-                else if (c.kind == 0x8013u && c.size > 8u)
-                    image = decode_gim(c.args(), c.size - 8u);
+                else if (c.kind == 0x8013u && c.size > 12u)  // its size (u32), then the GIM
+                    image = decode_gim(c.args() + 4, std::min<std::size_t>(u32(c.args()), c.size - 12u));
             }
             if (!image && lookup && !name.empty()) image = lookup(name.substr(0u, name.find('.')));
             if (!image) model.missing.push_back(name.empty() ? "texture " + std::to_string(model.textures.size()) : name);

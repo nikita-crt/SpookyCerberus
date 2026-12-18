@@ -6,6 +6,7 @@
 #include "catalog.hpp"
 #include "media.hpp"
 #include "history.hpp"
+#include "models.hpp"
 #include "platform.hpp"
 #include "setup.hpp"
 #include "textures.hpp"
@@ -293,6 +294,51 @@ private:
     fs::path archive_folder_;
     [[nodiscard]] std::size_t random_track() const;
     [[nodiscard]] unsigned music_plays() const;
+    // The museum: its rooms, as cards.
+    void museum_page();
+    bool museum_open_{};
+    // The model viewer (models.hpp): every model and level in the archive.
+    void model_viewer();
+    void models_tab();
+    void levels_tab();
+    void show_model(std::size_t index);
+    void show_level(std::size_t index);
+    void view_canvas(const Model &model, ModelView &view, const std::vector<Model::Vertex> *posed = nullptr);
+    void animation_controls();
+    void export_model(const Model &model, const std::string &name, unsigned hidden);
+    void export_note();
+    std::unique_ptr<ModelLibrary> models_;
+    bool models_open_{};
+    char model_filter_[64]{};
+    int model_group_{-1};  // -1: every group
+    std::size_t model_index_{~std::size_t{0}};
+    std::optional<Model> model_;
+    std::string model_error_;
+    ModelView model_view_;
+    SDL_Texture *model_texture_{};
+    int model_texture_size_[2]{};
+    std::vector<std::uint8_t> model_pixels_;
+    bool model_dirty_{true};
+    int model_animation_{-1};  // into model_->animations, -1: standing still
+    float model_animation_time_{};
+    bool model_animation_playing_{true};
+    float model_animation_speed_{1.f};
+    std::vector<std::array<float, 16>> model_places_;
+    std::vector<Model::Vertex> model_posed_;
+    std::pair<int, float> model_posed_for_{-2, 0.f};
+    struct LevelLoad {
+        std::optional<Model> model;
+        std::string error;
+    };
+    bool levels_tab_{}, open_levels_tab_{};
+    std::size_t level_index_{~std::size_t{0}};
+    std::string level_error_;
+    std::optional<Model> level_;
+    std::future<LevelLoad> level_loading_;
+    ModelView level_view_;
+    std::string export_message_;
+    fs::path export_file_;
+    std::string shot_model_;  // CYBORGKITTY_SHOT_MODELS
     // The History page (history.hpp): the game's story, in chapters.
     void history_page();
     void history_paragraph(const char *text, float width);
@@ -1267,6 +1313,433 @@ void Window::texture_page() {
 
 // The game's story to read: chapters on the left, the text on the right in a
 // column of comfortable width, over the dimmed background.
+// ---- The museum and its model viewer (models.hpp)
+
+void Window::museum_page() {
+    background();
+    const ImGuiViewport *view = ImGui::GetMainViewport();
+    ImGui::GetBackgroundDrawList()->AddRectFilled(view->Pos, {view->Pos.x + view->Size.x, view->Pos.y + view->Size.y},
+                                                  IM_COL32(10, 8, 20, 210));
+    ImGui::SetNextWindowPos(view->Pos);
+    ImGui::SetNextWindowSize(view->Size);
+    ImGui::SetNextWindowBgAlpha(0.f);
+    ImGui::Begin("Museum", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    if (ImGui::Button("Back") || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ImGui::IsAnyItemActive())) museum_open_ = false;
+    ImGui::SameLine();
+    if (step_font != nullptr) ImGui::PushFont(step_font);
+    ImGui::TextUnformatted("Museum");
+    if (step_font != nullptr) ImGui::PopFont();
+    ImGui::TextDisabled("Everything in your game, to look at, turn around and keep.");
+    struct Room {
+        const char *name, *about;
+        bool *open;
+        bool shown;
+    };
+    const bool disc = archive_ != nullptr;
+    const Room rooms[] = {
+        {"History", "The story of Rengoku II: how it was made, its debt to Dante's Purgatory, and how it was received.", &history_open_, true},
+        {"Models", "Every 3D model and level: the robots' parts, the bosses, the items and the tower's floors, to turn around and export for Blender.", &models_open_, disc},
+        {"Textures", "Every picture: menus, screens, fonts, the levels' and the models' textures. Save them as PNG.", &textures_open_, disc},
+        {"Movies", "Every movie in the game: the story, the other languages and the trailers.", &open_movies_, !movies_.empty()},
+    };
+    const float pad = ImGui::GetStyle().ItemSpacing.x;
+    const float width = ImGui::GetContentRegionAvail().x;
+    const int columns = width > 900 * scale_ ? 3 : 2;
+    const float card_w = (width - pad * static_cast<float>(columns - 1)) / static_cast<float>(columns), card_h = 96 * scale_;
+    int column = 0;
+    for (const Room &room : rooms) {
+        if (!room.shown) continue;
+        if (column > 0) ImGui::SameLine();
+        ImGui::PushID(room.name);
+        const ImVec2 corner = ImGui::GetCursorScreenPos();
+        if (ImGui::InvisibleButton("room", {card_w, card_h})) *room.open = true;
+        const bool hot = ImGui::IsItemHovered() || ImGui::IsItemFocused();
+        ImDrawList *draw = ImGui::GetWindowDrawList();
+        draw->AddRectFilled(corner, {corner.x + card_w, corner.y + card_h}, hot ? IM_COL32(70, 36, 52, 240) : IM_COL32(40, 22, 36, 230), 10.f * scale_);
+        if (hot) draw->AddRect(corner, {corner.x + card_w, corner.y + card_h}, IM_COL32(255, 120, 90, 255), 10.f * scale_, 0, 2.f);
+        const float inset = 16 * scale_;
+        if (step_font != nullptr) ImGui::PushFont(step_font);
+        draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), {corner.x + inset, corner.y + inset * 0.7f}, IM_COL32(255, 255, 255, 255), room.name);
+        const float title_h = ImGui::GetFontSize();
+        if (step_font != nullptr) ImGui::PopFont();
+        draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), {corner.x + inset, corner.y + inset * 0.7f + title_h + 6 * scale_},
+                      IM_COL32(205, 185, 195, 255), room.about, nullptr, card_w - inset * 2.f);
+        ImGui::PopID();
+        column = (column + 1) % columns;
+    }
+    movies_list();
+    ImGui::End();
+}
+
+void Window::show_model(std::size_t index) {
+    const ModelEntry &entry = models_->entries()[index];
+    model_index_ = index;
+    model_error_.clear();
+    model_ = models_->load(entry, model_error_);
+    model_view_ = ModelView{model_view_.yaw, model_view_.pitch, 1.f, {0.f, 0.f}, model_view_.textured,
+                            model_view_.lighting, model_view_.wireframe};
+    model_dirty_ = true;
+    model_animation_ = model_ && !model_->animations.empty() ? 0 : -1;
+    model_animation_time_ = 0.f;
+    model_animation_playing_ = true;
+    model_posed_.clear();
+    model_posed_for_ = {-2, 0.f};
+}
+
+// The model's animations: which one, play / pause, where in it.
+void Window::animation_controls() {
+    if (!model_ || model_->bones.empty()) return;
+    const std::vector<Animation> &list = model_->animations;
+    if (model_animation_ >= static_cast<int>(list.size())) model_animation_ = -1;
+    const Animation *animation = model_animation_ >= 0 ? &list[model_animation_] : nullptr;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("Animation");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(170 * scale_);
+    const std::string current = animation != nullptr ? (animation->name.empty() ? "motion " + std::to_string(model_animation_) : animation->name)
+                                                     : std::string("Standing still");
+    bool changed = false;
+    if (ImGui::BeginCombo("##animation", current.c_str(), ImGuiComboFlags_HeightLarge)) {
+        if (ImGui::Selectable("Standing still", animation == nullptr)) model_animation_ = -1, changed = true;
+        for (std::size_t i = 0u; i < list.size(); ++i) {
+            char label[96];
+            std::snprintf(label, sizeof label, "%s  (%.1f s)##%zu", list[i].name.empty() ? "motion" : list[i].name.c_str(), list[i].seconds(), i);
+            if (ImGui::Selectable(label, static_cast<int>(i) == model_animation_)) model_animation_ = static_cast<int>(i), changed = true;
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SetItemTooltip("%zu animations, %zu bones.", list.size(), model_->bones.size());
+    if (changed) {
+        model_animation_time_ = 0.f;
+        model_animation_playing_ = true;
+        animation = model_animation_ >= 0 ? &list[model_animation_] : nullptr;
+    }
+    if (animation != nullptr) {
+        ImGui::SameLine();
+        if (ImGui::Button(model_animation_playing_ ? "Pause" : "Play", {60 * scale_, 0})) model_animation_playing_ ^= true;
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(std::max(80.f, ImGui::GetContentRegionAvail().x - 100 * scale_));
+        const float length = std::max(animation->seconds(), 1.f / animation->rate);
+        if (ImGui::SliderFloat("##time", &model_animation_time_, 0.f, length, "%.2f s")) model_animation_playing_ = false;
+        ImGui::SetItemTooltip("Frames %.0f to %.0f, at %.0f a second", animation->first, animation->last, animation->rate);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(80 * scale_);
+        ImGui::SliderFloat("##speed", &model_animation_speed_, 0.1f, 2.f, "%.1fx");
+        ImGui::SetItemTooltip("Speed");
+        if (model_animation_playing_) {
+            model_animation_time_ += ImGui::GetIO().DeltaTime * model_animation_speed_;
+            if (model_animation_time_ > length) model_animation_time_ = std::fmod(model_animation_time_, length);
+        }
+    } else if (list.empty()) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("(no animations of its own)");
+    }
+    const float time = std::min(model_animation_time_, animation != nullptr ? animation->seconds() : 0.f);
+    if (!model_posed_.empty() && model_posed_for_ == std::pair{model_animation_, time}) return;
+    model_posed_for_ = {model_animation_, time};
+    const float frame = animation != nullptr ? animation->first + time * animation->rate : 0.f;
+    pose_bones(*model_, animation, frame, model_places_);
+    pose_model(*model_, model_places_, model_posed_);
+    model_dirty_ = true;
+}
+
+// The models and levels: a list on the left, the picked one on the right
+// (drag to turn it, right-drag to move it, wheel to zoom).
+void Window::model_viewer() {
+    if (models_ == nullptr && archive_ != nullptr) models_ = std::make_unique<ModelLibrary>(*archive_);
+    if (models_ == nullptr) {  // the archive is still being read, or is missing
+        if (media_loaded_) models_open_ = false;
+        else background();
+        return;
+    }
+    if (!shot_model_.empty() && models_->ready()) {
+        for (std::size_t i = 0; i < models_->entries().size(); ++i)
+            if (models_->entries()[i].name == shot_model_ && !models_->entries()[i].label.empty()) {
+                if (models_->entries()[i].group == ModelGroup::Levels) open_levels_tab_ = true, show_level(i);
+                else show_model(i);
+                break;
+            }
+        shot_model_.clear();
+    }
+    const ImGuiViewport *view = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(view->Pos);
+    ImGui::SetNextWindowSize(view->Size);
+    ImGui::Begin("Models", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    if (ImGui::Button("Back") || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ImGui::IsAnyItemActive())) models_open_ = false;
+    ImGui::SameLine();
+    if (ImGui::BeginTabBar("viewer")) {
+        if (ImGui::BeginTabItem("Models", nullptr, open_levels_tab_ ? 0 : ImGuiTabItemFlags_None)) {
+            if (levels_tab_) model_dirty_ = true;
+            levels_tab_ = false;
+            models_tab();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Levels", nullptr, open_levels_tab_ ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None)) {
+            if (!levels_tab_) model_dirty_ = true;
+            levels_tab_ = true;
+            levels_tab();
+            ImGui::EndTabItem();
+        }
+        open_levels_tab_ = false;
+        ImGui::EndTabBar();
+    }
+    ImGui::End();
+}
+
+void Window::models_tab() {
+    const ImGuiViewport *view = ImGui::GetMainViewport();
+    const float list_width = std::max(260 * scale_, view->Size.x * 0.26f);
+    ImGui::BeginChild("list", {list_width, 0}, ImGuiChildFlags_Borders);
+    if (!models_->ready()) {
+        ImGui::TextDisabled("Reading the game's archive...");
+        ImGui::ProgressBar(models_->progress());
+    } else {
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputTextWithHint("##filter", "Search", model_filter_, sizeof(model_filter_));
+        static const ModelGroup kGroups[] = {ModelGroup::Robots, ModelGroup::Bosses, ModelGroup::Items, ModelGroup::LevelPieces, ModelGroup::Other};
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::BeginCombo("##group", model_group_ < 0 ? "Every kind" : group_name(kGroups[model_group_]))) {
+            if (ImGui::Selectable("Every kind", model_group_ < 0)) model_group_ = -1;
+            for (int g = 0; g < 5; ++g)
+                if (ImGui::Selectable(group_name(kGroups[g]), g == model_group_)) model_group_ = g;
+            ImGui::EndCombo();
+        }
+        const std::string filter = lower_text(model_filter_);
+        std::vector<std::size_t> shown;
+        std::size_t total = 0;
+        const auto &entries = models_->entries();
+        for (std::size_t i = 0; i < entries.size(); ++i) {
+            const ModelEntry &entry = entries[i];
+            if (entry.group == ModelGroup::Levels || entry.label.empty()) continue;
+            ++total;
+            if (model_group_ >= 0 && entry.group != kGroups[model_group_]) continue;
+            if (!filter.empty() && lower_text(entry.label).find(filter) == std::string::npos &&
+                lower_text(entry.name).find(filter) == std::string::npos)
+                continue;
+            shown.push_back(i);
+        }
+        ImGui::TextDisabled("%zu of %zu", shown.size(), total);
+        ImGui::BeginChild("names");
+        ImGuiListClipper clipper;
+        clipper.Begin(static_cast<int>(shown.size()));
+        std::size_t chosen = ~std::size_t{0};
+        ModelGroup previous_group = ModelGroup::Levels;
+        while (clipper.Step())
+            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+                const ModelEntry &entry = entries[shown[i]];
+                (void)previous_group;
+                char label[160];
+                std::snprintf(label, sizeof label, "%s##%zu", entry.label.c_str(), shown[i]);
+                if (ImGui::Selectable(label, shown[i] == model_index_)) chosen = shown[i];
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s\n%s, archive file %d%s%s", entry.name.c_str(), group_name(entry.group), entry.number,
+                                      entry.packed ? ", packed" : "",
+                                      entry.copies > 1 ? (", " + std::to_string(entry.copies) + " copies").c_str() : "");
+            }
+        if (!shown.empty() && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::IsAnyItemActive()) {
+            const auto at = std::find(shown.begin(), shown.end(), model_index_);
+            if (ImGui::IsKeyPressed(ImGuiKey_DownArrow) && at != shown.end() && at + 1 != shown.end()) chosen = *(at + 1);
+            if (ImGui::IsKeyPressed(ImGuiKey_UpArrow) && at != shown.end() && at != shown.begin()) chosen = *(at - 1);
+        }
+        ImGui::EndChild();
+        if (chosen != ~std::size_t{0}) show_model(chosen);
+    }
+    ImGui::EndChild();
+    ImGui::SameLine();
+    ImGui::BeginChild("view", {0, 0}, ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    const std::string name = model_index_ < models_->entries().size() ? models_->entries()[model_index_].name : std::string();
+    if (model_) {
+        bool changed = ImGui::Checkbox("Textures", &model_view_.textured);
+        ImGui::SameLine();
+        changed |= ImGui::Checkbox("Light", &model_view_.lighting);
+        ImGui::SameLine();
+        changed |= ImGui::Checkbox("Wireframe", &model_view_.wireframe);
+        ImGui::SameLine();
+        if (ImGui::Button("Reset view")) {
+            model_view_ = ModelView{0.6f, 0.3f, 1.f, {0.f, 0.f}, model_view_.textured, model_view_.lighting, model_view_.wireframe};
+            changed = true;
+        }
+        if (ImGui::Button("Export for Blender")) export_model(*model_, name, 0u);
+        ImGui::SetItemTooltip("Saves it as a .glb (glTF) with its textures, bones and animations:\nin Blender, File > Import > glTF 2.0.");
+        if (changed) model_dirty_ = true;
+        ImGui::SameLine();
+        export_note();
+        if (export_message_.empty()) ImGui::NewLine();
+        std::size_t triangles = 0u;
+        for (const Model::Batch &batch : model_->batches) triangles += batch.triangles.size() / 3u;
+        ImGui::TextDisabled("%s   %zu vertices, %zu triangles, %zu bones%s", name.c_str(), model_->vertices.size(), triangles,
+                            model_->bones.size(), model_->skinned ? ", skinned" : "");
+        std::string textures;
+        for (const std::string &texture : model_->texture_names)
+            if (!texture.empty() && textures.find(texture) == std::string::npos) textures += (textures.empty() ? "" : ", ") + texture;
+        ImGui::SameLine();
+        ImGui::TextDisabled("  Textures: %s", textures.empty() ? "its own" : textures.c_str());
+        if (!model_->missing.empty()) {
+            std::string missing;
+            for (const std::string &texture : model_->missing)
+                if (missing.find(texture) == std::string::npos) missing += (missing.empty() ? "" : ", ") + texture;
+            ImGui::TextColored({1.f, 0.6f, 0.4f, 1.f}, "Not in the archive: %s%s", missing.c_str(),
+                               missing == "dmy.bmp" ? " (the game paints the robots' parts while it runs)" : "");
+        }
+        animation_controls();
+        view_canvas(*model_, model_view_, model_posed_.empty() ? nullptr : &model_posed_);
+    } else if (!model_error_.empty()) {
+        ImGui::TextColored({1.f, 0.6f, 0.4f, 1.f}, "%s: %s", name.c_str(), model_error_.c_str());
+    } else {
+        ImGui::TextDisabled("Choose a model: drag to turn it, right-drag to move it, wheel to zoom.");
+    }
+    ImGui::EndChild();
+}
+
+void Window::show_level(std::size_t index) {
+    level_index_ = index;
+    level_error_.clear();
+    level_.reset();
+    const ModelLibrary *library = models_.get();
+    const ModelEntry entry = models_->entries()[index];
+    level_loading_ = std::async(std::launch::async, [library, entry] {
+        LevelLoad result;
+        result.model = library->load_level(entry, result.error);
+        return result;
+    });
+}
+
+void Window::levels_tab() {
+    if (level_loading_.valid() && level_loading_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        LevelLoad result = level_loading_.get();
+        level_ = std::move(result.model);
+        level_error_ = result.error;
+        const ModelView kept = level_view_;
+        level_view_ = ModelView{};
+        level_view_.pitch = 0.75f, level_view_.zoom = 1.25f, level_view_.stand = true;
+        level_view_.textured = kept.textured, level_view_.lighting = kept.lighting, level_view_.hidden = kept.hidden;
+        model_dirty_ = true;
+    }
+    const ImGuiViewport *view = ImGui::GetMainViewport();
+    const float list_width = std::max(260 * scale_, view->Size.x * 0.26f);
+    ImGui::BeginChild("levels", {list_width, 0}, ImGuiChildFlags_Borders);
+    if (!models_->ready()) {
+        ImGui::TextDisabled("Reading the game's archive...");
+        ImGui::ProgressBar(models_->progress());
+    } else {
+        const auto &entries = models_->entries();
+        for (std::size_t i = 0; i < entries.size(); ++i) {
+            const ModelEntry &level = entries[i];
+            if (level.group != ModelGroup::Levels || level.label.empty()) continue;
+            char label[160];
+            std::snprintf(label, sizeof label, "%s##%zu", level.label.c_str(), i);
+            if (ImGui::Selectable(label, i == level_index_)) show_level(i);
+            ImGui::SetItemTooltip("%s\nScene file %d%s", level.name.c_str(), level.number, level.shadow >= 0 ? ", with its shadow" : "");
+        }
+    }
+    ImGui::EndChild();
+    ImGui::SameLine();
+    ImGui::BeginChild("level view", {0, 0}, ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    const std::string name = level_index_ < models_->entries().size() ? models_->entries()[level_index_].name : std::string();
+    if (level_loading_.valid()) {
+        ImGui::TextDisabled("Building %s...", name.c_str());
+    } else if (level_) {
+        bool changed = false;
+        bool shadow = (level_view_.hidden & 2u) == 0u;
+        if (ImGui::Checkbox("Shadow", &shadow)) level_view_.hidden ^= 2u, changed = true;
+        ImGui::SetItemTooltip("The level's shadow: a second model the game lays over it, darkening.");
+        ImGui::SameLine();
+        changed |= ImGui::Checkbox("Textures", &level_view_.textured);
+        ImGui::SameLine();
+        changed |= ImGui::Checkbox("Light", &level_view_.lighting);
+        ImGui::SameLine();
+        changed |= ImGui::Checkbox("Wireframe", &level_view_.wireframe);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(150 * scale_);
+        changed |= ImGui::SliderFloat("##cut", &level_view_.cut, 0.05f, 1.f, level_view_.cut >= 1.f ? "Cut: off" : "Cut: %.2f");
+        ImGui::SetItemTooltip("Cut away the top: leaves out what is above that height, like a roof\nlifted off a model.");
+        ImGui::SameLine();
+        if (ImGui::Button("Reset view")) {
+            const ModelView kept = level_view_;
+            level_view_ = ModelView{};
+            level_view_.pitch = 0.75f, level_view_.zoom = 1.25f, level_view_.stand = true;
+            level_view_.hidden = kept.hidden, level_view_.textured = kept.textured, level_view_.lighting = kept.lighting;
+            changed = true;
+        }
+        if (ImGui::Button("Export for Blender")) export_model(*level_, name, level_view_.hidden);
+        ImGui::SetItemTooltip("Saves the level as shown as a .glb with its textures:\nin Blender, File > Import > glTF 2.0.");
+        if (changed) model_dirty_ = true;
+        ImGui::SameLine();
+        export_note();
+        if (export_message_.empty()) ImGui::NewLine();
+        std::size_t triangles = 0u;
+        for (const Model::Batch &batch : level_->batches) triangles += batch.triangles.size() / 3u;
+        ImGui::TextDisabled("%s   %zu vertices, %zu triangles, %zu textures", name.c_str(), level_->vertices.size(), triangles,
+                            level_->textures.size());
+        view_canvas(*level_, level_view_);
+    } else if (!level_error_.empty()) {
+        ImGui::TextColored({1.f, 0.6f, 0.4f, 1.f}, "%s: %s", name.c_str(), level_error_.c_str());
+    } else {
+        ImGui::TextWrapped("Choose a level: the tower's floors, their boss rooms, the arenas and H.E.A.V.E.N. "
+                           "Drag to turn it, right-drag to move it, wheel to zoom.");
+    }
+    ImGui::EndChild();
+}
+
+// The picture of `model`, filling what is left of the window.
+void Window::view_canvas(const Model &model, ModelView &view, const std::vector<Model::Vertex> *posed) {
+    const ImVec2 area = ImGui::GetContentRegionAvail();
+    const int width = std::max(16, static_cast<int>(area.x)), height = std::max(16, static_cast<int>(area.y));
+    ImGui::InvisibleButton("canvas", {static_cast<float>(width), static_cast<float>(height)},
+                           ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+    const ImVec2 corner = ImGui::GetItemRectMin();
+    ImGuiIO &io = ImGui::GetIO();
+    if (ImGui::IsItemActive() && (io.MouseDelta.x != 0.f || io.MouseDelta.y != 0.f)) {
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+            view.pan[0] -= io.MouseDelta.x / static_cast<float>(height) * 2.f / view.zoom;
+            view.pan[1] += io.MouseDelta.y / static_cast<float>(height) * 2.f / view.zoom;
+        } else {
+            view.yaw += io.MouseDelta.x * 0.01f;
+            view.pitch = std::clamp(view.pitch + io.MouseDelta.y * 0.01f, -1.55f, 1.55f);
+        }
+        model_dirty_ = true;
+    }
+    if (ImGui::IsItemHovered() && io.MouseWheel != 0.f) {
+        view.zoom = std::clamp(view.zoom * std::pow(1.15f, io.MouseWheel), 0.1f, 40.f);
+        model_dirty_ = true;
+    }
+    if (model_texture_ == nullptr || model_texture_size_[0] != width || model_texture_size_[1] != height) {
+        if (model_texture_ != nullptr) SDL_DestroyTexture(model_texture_);
+        model_texture_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, width, height);
+        model_texture_size_[0] = width, model_texture_size_[1] = height;
+        model_dirty_ = true;
+    }
+    if (model_dirty_ && model_texture_ != nullptr) {
+        render_model(model, view, width, height, model_pixels_, posed);
+        SDL_UpdateTexture(model_texture_, nullptr, model_pixels_.data(), width * 4);
+        model_dirty_ = false;
+    }
+    if (model_texture_ != nullptr)
+        ImGui::GetWindowDrawList()->AddImage(reinterpret_cast<ImTextureID>(model_texture_), corner,
+                                             {corner.x + width, corner.y + height});
+}
+
+void Window::export_model(const Model &model, const std::string &name, unsigned hidden) {
+    std::string stem = name.empty() ? std::string("model") : name;
+    for (char &c : stem)
+        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-') c = '_';
+    const fs::path file = where_.data / "exports" / "models" / (stem + ".glb");
+    const std::string error = export_glb(model, hidden, file);
+    export_file_ = error.empty() ? file : fs::path();
+    export_message_ = error.empty() ? "Saved " + file.string() : error;
+}
+
+// Where the last export went, with a button to open its folder.
+void Window::export_note() {
+    if (export_message_.empty()) return;
+    ImGui::TextColored(export_file_.empty() ? ImVec4(1.f, 0.6f, 0.4f, 1.f) : ImVec4(0.6f, 0.9f, 0.6f, 1.f), "%s",
+                       export_message_.c_str());
+    if (!export_file_.empty()) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Open folder")) open_url(export_file_.parent_path().string());
+    }
+}
+
 void Window::history_page() {
     background();
     const ImGuiViewport *view = ImGui::GetMainViewport();
@@ -1481,6 +1954,14 @@ void Window::frame() {
         texture_page();
         return;
     }
+    if (models_open_) {
+        model_viewer();
+        return;
+    }
+    if (museum_open_) {
+        museum_page();
+        return;
+    }
     background();
     const ImGuiViewport *view = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(view->Pos);
@@ -1558,17 +2039,12 @@ void Window::frame() {
             if (ImGui::Button("Movies", button)) open_movies_ = true;
             ImGui::SetItemTooltip("Every movie in the game: the story, the other languages and the trailers.");
         }
-        if (ImGui::Button("History", {button.x, 0})) history_open_ = true;
-        ImGui::SetItemTooltip("The story of Rengoku II: how it was made, its debt to Dante's Purgatory, and how it was received.");
-        ImGui::SameLine();
-        ImGui::BeginDisabled(archive_ == nullptr);
-        if (ImGui::Button("Textures", {button.x, 0})) textures_open_ = true;
-        ImGui::EndDisabled();
-        ImGui::SetItemTooltip("Every picture in the game: menus, scenes, models. Save them as PNG.");
+        if (ImGui::Button("Museum", {button.x, 0})) museum_open_ = true;
+        ImGui::SetItemTooltip("The game's story, every model and level, every picture and movie.");
         ImGui::TextDisabled("In the game, F1 opens the settings.");
     }
     movies_list();
-    if (need_ != Need::Nothing && ImGui::SmallButton("Read the game's story meanwhile")) history_open_ = true;
+    if (need_ != Need::Nothing && ImGui::SmallButton("Visit the museum meanwhile")) museum_open_ = true;
     if (!message_.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 0.75f, 0.4f, 1.f));
         ImGui::TextWrapped("%s", message_.c_str());
@@ -1603,6 +2079,9 @@ int Window::run() {
         textures_open_ = true;
         if (const char *colon = std::strchr(shot_texture, ':')) std::snprintf(texture_filter_, sizeof texture_filter_, "%s", colon + 1);
     }
+    // CYBORGKITTY_SHOT_MUSEUM: the museum; CYBORGKITTY_SHOT_MODELS=<model name>: that model or level in the viewer.
+    if (std::getenv("CYBORGKITTY_SHOT_MUSEUM") != nullptr) museum_open_ = true;
+    if (const char *model = std::getenv("CYBORGKITTY_SHOT_MODELS")) models_open_ = true, shot_model_ = model;
     // CYBORGKITTY_SHOT_HISTORY=<chapter>: the History page at that chapter (from 1).
     if (const char *chapter = std::getenv("CYBORGKITTY_SHOT_HISTORY")) {
         history_open_ = true;
