@@ -4358,7 +4358,9 @@ bool render_ge_primitive(psprecomp::GuestMemory &memory,
             gpu_draw.clear_color = (gpu_clear & 0x100u) != 0u;
             gpu_draw.clear_alpha = (gpu_clear & 0x200u) != 0u;
             gpu_draw.clear_depth = (gpu_clear & 0x400u) != 0u;
-            gpu_draw.depth_buffer_address = data24(commands[0x9Eu]) | ((data24(commands[0x9Fu]) & 0xFF0000u) << 8u);
+            gpu_draw.stencil_test_enabled = (data24(commands[0x24u]) & 1u) != 0u;
+            gpu_draw.stencil_ops = data24(commands[0xDDu]);
+            gpu_draw.stencil_test = data24(commands[0xDCu]);
             gpu_draw.texture_content_signature = 0u;
             gpu_draw.clut_checksum = 0u;
             if (draw_state_revision != 0u) {

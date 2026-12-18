@@ -92,6 +92,9 @@ struct GeGpuDrawDescriptor {
     bool clear_color{};
     bool clear_alpha{};
     bool clear_depth{};
+    bool stencil_test_enabled{};  // on the PSP the framebuffer alpha is the stencil: only written with it on
+    std::uint32_t stencil_ops{};   // cmd 0xDD: fail / zfail / zpass
+    std::uint32_t stencil_test{};  // cmd 0xDC: function, reference, mask
 };
 
 struct GeGpuHardwareTransform {

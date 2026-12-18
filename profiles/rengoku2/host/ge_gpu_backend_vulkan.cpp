@@ -97,6 +97,7 @@ struct Batch {
     GeGpuHardwareTransform transform{};
     bool framebuffer_feedback{};
     std::uint32_t feedback_address{};
+    std::uint32_t stencil_value{};  // clear mode: the alpha the clear writes, which is also the stencil
 };
 
 struct GpuImage {
@@ -122,6 +123,7 @@ struct Target {
     VkImage depth{};
     VkDeviceMemory depth_memory{};
     VkImageView depth_view{};
+    VkImageView depth_sample_view{};  // depth aspect only, for shaders
     VkFramebuffer framebuffer{};
     VkImageLayout depth_layout{VK_IMAGE_LAYOUT_UNDEFINED};
     std::uint64_t last_render_epoch{};
@@ -307,7 +309,11 @@ struct VulkanState {
     PostProcessor post{};
     UserPass user{};
     DepthEffects depth_fx{};
-    bool depth_sampleable{};  // the depth images can be read by shaders (at this MSAA)
+    bool depth_sampleable{};
+    // Depth images carry a stencil when the device offers it: the PSP's stencil
+    // (the framebuffer alpha bit) decides where some overlays are drawn.
+    VkFormat depth_format{VK_FORMAT_D32_SFLOAT};
+    VkImageAspectFlags depth_aspect{VK_IMAGE_ASPECT_DEPTH_BIT};  // the depth images can be read by shaders (at this MSAA)
     // The first 3D camera of the frame (ge_gpu_backend_observe_camera): where the light comes from.
     std::array<float, 12> camera_view{};
     std::array<float, 16> camera_projection{};
@@ -784,7 +790,7 @@ bool ensure_target(VulkanState &s, std::uint32_t address, std::string &error) {
     VkImageCreateInfo depth_info{};
     depth_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     depth_info.imageType = VK_IMAGE_TYPE_2D;
-    depth_info.format = VK_FORMAT_D32_SFLOAT;
+    depth_info.format = s.depth_format;
     depth_info.extent = {s.target_width, s.target_height, 1u};
     depth_info.mipLevels = 1u;
     depth_info.arrayLayers = 1u;
@@ -812,12 +818,17 @@ bool ensure_target(VulkanState &s, std::uint32_t address, std::string &error) {
     view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
     view.image = target.depth;
     view.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    view.format = VK_FORMAT_D32_SFLOAT;
-    view.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+    view.format = s.depth_format;
+    view.subresourceRange.aspectMask = s.depth_aspect;
     view.subresourceRange.levelCount = 1u;
     view.subresourceRange.layerCount = 1u;
     if (vkCreateImageView(s.device, &view, nullptr, &target.depth_view) != VK_SUCCESS) {
         error = "vkCreateImageView(depth) failed";
+        return false;
+    }
+    view.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+    if (vkCreateImageView(s.device, &view, nullptr, &target.depth_sample_view) != VK_SUCCESS) {
+        error = "vkCreateImageView(depth sampling) failed";
         return false;
     }
     // With MSAA: draw into the multisampled pair, resolve into color.
@@ -1058,6 +1069,10 @@ VkColorComponentFlags color_write_mask(const GeGpuDrawDescriptor &draw) noexcept
         const std::uint32_t byte = (draw.color_write_mask >> (channel * 8u)) & 0xFFu;
         if (byte != 0xFFu) mask |= static_cast<VkColorComponentFlags>(1u << channel);
     }
+    // The framebuffer's alpha is the PSP's stencil. Drawing writes it only with the
+    // stencil test on (clear mode writes it when asked); otherwise it is kept.
+    // Rengoku II's glow is masked by it: writing blended alpha lit the whole scene.
+    if (!draw.clear_mode && !draw.stencil_test_enabled) mask &= ~VK_COLOR_COMPONENT_A_BIT;
     return mask;
 }
 
@@ -1075,6 +1090,47 @@ VkCompareOp depth_compare(std::uint32_t function) noexcept {
     return VK_COMPARE_OP_ALWAYS;
 }
 
+// The PSP's stencil lives in the framebuffer's alpha. A game uses it to mark
+// pixels and then draw only on (or off) the marked ones: Rengoku II paints its
+// hexagon "scanner" pattern over the whole screen with a stencil test, so only
+// the marked area shows it. The Vulkan stencil buffer follows the same rules:
+// clears that clear alpha set it, draws with the stencil test on read and
+// update it (cmd 0xDC = function, reference, mask; 0xDD = fail / zfail / zpass).
+// Returns 0 for "no stencil"; otherwise the bits that make a pipeline differ.
+std::uint32_t stencil_key(const GeGpuDrawDescriptor &draw) noexcept {
+    if (draw.clear_mode) return draw.clear_alpha ? 1u : 0u;
+    if (!draw.stencil_test_enabled) return 0u;
+    return 2u | ((draw.stencil_test & 7u) << 2u) | ((draw.stencil_ops & 7u) << 5u) |
+           (((draw.stencil_ops >> 8u) & 7u) << 8u) | (((draw.stencil_ops >> 16u) & 7u) << 11u);
+}
+
+VkStencilOp stencil_op(std::uint32_t op) noexcept {
+    switch (op & 7u) {
+    case 1u: return VK_STENCIL_OP_ZERO;
+    case 2u: return VK_STENCIL_OP_REPLACE;
+    case 3u: return VK_STENCIL_OP_INVERT;
+    case 4u: return VK_STENCIL_OP_INCREMENT_AND_CLAMP;
+    case 5u: return VK_STENCIL_OP_DECREMENT_AND_CLAMP;
+    default: return VK_STENCIL_OP_KEEP;
+    }
+}
+
+// The PSP compares (reference & mask) with (stencil & mask), as Vulkan does, and
+// numbers its functions like the depth test.
+VkStencilOpState stencil_state(const GeGpuDrawDescriptor &draw) noexcept {
+    VkStencilOpState state{};
+    if (draw.clear_mode) {
+        state.compareOp = VK_COMPARE_OP_ALWAYS;
+        state.failOp = state.passOp = state.depthFailOp = VK_STENCIL_OP_REPLACE;
+        return state;
+    }
+    state.compareOp = depth_compare(draw.stencil_test);
+    state.failOp = stencil_op(draw.stencil_ops);
+    state.depthFailOp = stencil_op(draw.stencil_ops >> 8u);
+    state.passOp = stencil_op(draw.stencil_ops >> 16u);
+    return state;
+}
+
 std::uint64_t pipeline_key(const GeGpuDrawDescriptor &draw, bool strip, bool cull, bool ccw) noexcept {
     std::uint64_t key = static_cast<std::uint64_t>(draw.depth_test_enabled ? 1u : 0u);
     key |= static_cast<std::uint64_t>(draw.depth_write_enabled ? 1u : 0u) << 1u;
@@ -1085,6 +1141,7 @@ std::uint64_t pipeline_key(const GeGpuDrawDescriptor &draw, bool strip, bool cul
     key |= static_cast<std::uint64_t>(cull ? 1u : 0u) << 17u;
     key |= static_cast<std::uint64_t>(ccw ? 1u : 0u) << 18u;
     key |= static_cast<std::uint64_t>(generic_blend(draw).key) << 20u;
+    key |= static_cast<std::uint64_t>(stencil_key(draw)) << 40u;
     return key;
 }
 
@@ -1139,6 +1196,10 @@ VkPipeline pipeline_for(VulkanState &s, const GeGpuDrawDescriptor &draw, bool st
     depth.depthTestEnable = draw.depth_test_enabled ? VK_TRUE : VK_FALSE;
     depth.depthWriteEnable = draw.depth_write_enabled ? VK_TRUE : VK_FALSE;
     depth.depthCompareOp = draw.depth_test_enabled ? depth_compare(draw.depth_function) : VK_COMPARE_OP_ALWAYS;
+    if (stencil_key(draw) != 0u && (s.depth_aspect & VK_IMAGE_ASPECT_STENCIL_BIT) != 0u) {
+        depth.stencilTestEnable = VK_TRUE;
+        depth.front = depth.back = stencil_state(draw);
+    }
     VkPipelineColorBlendAttachmentState blend{};
     blend.colorWriteMask = color_write_mask(draw);
     const std::size_t variant = blend_variant(draw);
@@ -1175,11 +1236,13 @@ VkPipeline pipeline_for(VulkanState &s, const GeGpuDrawDescriptor &draw, bool st
     blending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
     blending.attachmentCount = 1u;
     blending.pAttachments = &blend;
+    // The stencil's reference and masks change per draw without a new pipeline.
     VkDynamicState dynamics[]{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
-                              VK_DYNAMIC_STATE_BLEND_CONSTANTS};
+                              VK_DYNAMIC_STATE_BLEND_CONSTANTS, VK_DYNAMIC_STATE_STENCIL_REFERENCE,
+                              VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK, VK_DYNAMIC_STATE_STENCIL_WRITE_MASK};
     VkPipelineDynamicStateCreateInfo dynamic{};
     dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-    dynamic.dynamicStateCount = 3u;
+    dynamic.dynamicStateCount = 6u;
     dynamic.pDynamicStates = dynamics;
     VkGraphicsPipelineCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
@@ -1210,9 +1273,9 @@ VkPipeline pipeline_for(VulkanState &s, const GeGpuDrawDescriptor &draw, bool st
 
 void clear_image(VkCommandBuffer command, VkImage image, VkImageLayout &layout, bool depth) {
     transition_image(command, image, layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                     depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT, 1u);
+                     depth ? state().depth_aspect : VK_IMAGE_ASPECT_COLOR_BIT, 1u);
     VkImageSubresourceRange range{};
-    range.aspectMask = depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+    range.aspectMask = depth ? state().depth_aspect : VK_IMAGE_ASPECT_COLOR_BIT;
     range.levelCount = 1u;
     range.layerCount = 1u;
     if (depth) {
@@ -1220,8 +1283,9 @@ void clear_image(VkCommandBuffer command, VkImage image, VkImageLayout &layout, 
         value.depth = 0.0f;
         vkCmdClearDepthStencilImage(command, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &value, 1u, &range);
     } else {
+        // Black with alpha 0, like cleared PSP VRAM: the alpha is the stencil, and
+        // effects that copy only marked pixels (alpha test > 0) must find none.
         VkClearColorValue value{};
-        value.float32[3] = 1.0f;
         vkCmdClearColorImage(command, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &value, 1u, &range);
     }
 }
@@ -1253,9 +1317,8 @@ bool begin_target(VulkanState &s, Target &target) {
     transition_image(s.command, target.msaa_color.image, target.msaa_color.layout,
                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, 1u);
     transition_image(s.command, target.depth, target.depth_layout,
-                     VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_ASPECT_DEPTH_BIT, 1u);
+                     VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, s.depth_aspect, 1u);
     VkClearValue clears[3]{};
-    clears[0].color.float32[3] = 1.0f;
     VkRenderPassBeginInfo begin{};
     begin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
     begin.renderPass = s.render_pass;
@@ -1396,6 +1459,8 @@ bool prepare_texture(VulkanState &s, const GeGpuDrawDescriptor &draw, std::uint3
 void destroy_target(VulkanState &s, Target &target) noexcept {
     if (target.framebuffer) vkDestroyFramebuffer(s.device, target.framebuffer, nullptr);
     if (target.depth_view) vkDestroyImageView(s.device, target.depth_view, nullptr);
+    if (target.depth_sample_view) vkDestroyImageView(s.device, target.depth_sample_view, nullptr);
+    target.depth_sample_view = VK_NULL_HANDLE;
     if (target.depth) vkDestroyImage(s.device, target.depth, nullptr);
     if (target.depth_memory) vkFreeMemory(s.device, target.depth_memory, nullptr);
     destroy_image(s, target.color);
@@ -1526,9 +1591,9 @@ bool run_offscreen_self_test(VulkanState &s, std::string &error) {
                       VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                           VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                       VK_IMAGE_ASPECT_COLOR_BIT, error) ||
-        !create_image(s, probe.depth, 1u, 1u, 1u, VK_FORMAT_D32_SFLOAT,
+        !create_image(s, probe.depth, 1u, 1u, 1u, s.depth_format,
                       VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                      VK_IMAGE_ASPECT_DEPTH_BIT, error, s.samples))
+                      s.depth_aspect, error, s.samples))
         return false;
     const bool msaa = s.samples != VK_SAMPLE_COUNT_1_BIT;
     if (msaa && !create_image(s, probe.msaa_color, 1u, 1u, 1u, VK_FORMAT_R8G8B8A8_UNORM,
@@ -1581,7 +1646,7 @@ bool run_offscreen_self_test(VulkanState &s, std::string &error) {
     transition_image(s.command, probe.msaa_color.image, probe.msaa_color.layout,
                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, 1u);
     transition_image(s.command, probe.depth.image, probe.depth.layout,
-                     VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_ASPECT_DEPTH_BIT, 1u);
+                     VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, s.depth_aspect, 1u);
     VkRenderPassBeginInfo pass{};
     pass.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
     pass.renderPass = s.render_pass;
@@ -2971,12 +3036,12 @@ void apply_depth_effects(VulkanState &s, Target &target, std::uint32_t slot, con
 
     end_pass(s);
     transition_image(s.command, target.depth, target.depth_layout, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
-                     VK_IMAGE_ASPECT_DEPTH_BIT, 1u);
+                     s.depth_aspect, 1u);
     const VkDescriptorSet distance_set = fx.sets[slot * 3u];
     const VkDescriptorSet depth_set = fx.sets[slot * 3u + 1u];
     const VkDescriptorSet apply_set = fx.sets[slot * 3u + 2u];
     const VkDescriptorImageInfo images[3] = {
-        {fx.nearest, target.depth_view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
+        {fx.nearest, target.depth_sample_view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
         {fx.nearest, fx.distance.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
         {fx.linear, fx.image.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
     const VkDescriptorSet sets[3] = {distance_set, depth_set, apply_set};
@@ -3067,8 +3132,17 @@ void choose_samples(VulkanState &s) {
     if (requested > 1u)
         std::cerr << "[vulkan] MSAA " << static_cast<std::uint32_t>(s.samples) << "x (asked for " << requested
                   << "x)\n";
+    for (const VkFormat candidate : {VK_FORMAT_D32_SFLOAT_S8_UINT, VK_FORMAT_D24_UNORM_S8_UINT}) {
+        VkFormatProperties properties{};
+        vkGetPhysicalDeviceFormatProperties(s.physical, candidate, &properties);
+        if ((properties.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0u) {
+            s.depth_format = candidate;
+            s.depth_aspect = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+            break;
+        }
+    }
     VkFormatProperties depth_format{};
-    vkGetPhysicalDeviceFormatProperties(s.physical, VK_FORMAT_D32_SFLOAT, &depth_format);
+    vkGetPhysicalDeviceFormatProperties(s.physical, s.depth_format, &depth_format);
     s.depth_sampleable = (device_properties.limits.sampledImageDepthSampleCounts & s.samples) != 0u &&
                          (depth_format.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) != 0u;
 }
@@ -3087,12 +3161,12 @@ bool create_target_pass(VulkanState &s, std::string &error) {
     attachments[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     attachments[0].initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     attachments[0].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    attachments[1].format = VK_FORMAT_D32_SFLOAT;
+    attachments[1].format = s.depth_format;
     attachments[1].samples = s.samples;
     attachments[1].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
     attachments[1].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    attachments[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-    attachments[1].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    attachments[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    attachments[1].stencilStoreOp = VK_ATTACHMENT_STORE_OP_STORE;
     attachments[1].initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
     attachments[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
     attachments[2].format = VK_FORMAT_R8G8B8A8_UNORM;
@@ -3758,9 +3832,23 @@ void ge_gpu_backend_accumulate_color_triangles(const GeGpuDrawDescriptor &draw,
     const bool sampled = draw.texture_enabled && ge_gpu_backend_texture_available(draw);
     const std::uint32_t first = static_cast<std::uint32_t>(s.vertices.size());
     const TextureInTarget in_target = find_texture_target(s, draw);
-    for (const GeGpuVertex &source : triangle_vertices) {
+    // Inside a render target the texture is only a window of it, so the sampler
+    // cannot repeat it: undo the repeat per triangle here. Rengoku II copies
+    // the screen in 32-texel-wide strips whose coordinates run past 32 and wrap.
+    const auto wrap_offset = [](float a, float b, float c, float size) {
+        if (size <= 0.0f) return 0.0f;
+        const float low = std::min({a, b, c}), high = std::max({a, b, c});
+        const float tile = std::floor(low / size);
+        return high <= (tile + 1.0f) * size + 0.001f ? tile * size : 0.0f;
+    };
+    for (std::size_t corner = 0u; corner < triangle_vertices.size(); ++corner) {
+        const GeGpuVertex &source = triangle_vertices[corner];
         UploadVertex vertex = make_upload_vertex(source);
         if (sampled && in_target.target != nullptr) {
+            const GeGpuVertex *triangle = &triangle_vertices[corner - corner % 3u];
+            const float width = static_cast<float>(draw.texture_width), height = static_cast<float>(draw.texture_height);
+            if (!draw.texture_clamp_u) vertex.u -= wrap_offset(triangle[0].u, triangle[1].u, triangle[2].u, width);
+            if (!draw.texture_clamp_v) vertex.v -= wrap_offset(triangle[0].v, triangle[1].v, triangle[2].v, height);
             // A render target covers its logical size: place the texture's texels in it.
             vertex.u = (vertex.u + in_target.x) / static_cast<float>(std::max(1u, in_target.target->logical_width));
             vertex.v = (vertex.v + in_target.y) / static_cast<float>(std::max(1u, in_target.target->logical_height));
@@ -3776,6 +3864,7 @@ void ge_gpu_backend_accumulate_color_triangles(const GeGpuDrawDescriptor &draw,
     batch.vertex_count = static_cast<std::uint32_t>(triangle_vertices.size());
     batch.feedback_address = in_target.target != nullptr ? in_target.target->address : draw.texture_address & 0x001FFFF0u;
     batch.framebuffer_feedback = in_target.target != nullptr;
+    if (draw.clear_mode) batch.stencil_value = triangle_vertices.front().rgba >> 24u;
     s.batches.push_back(batch);
     ++s.report.game_draw_calls;
     s.report.game_triangles += triangle_vertices.size() / 3u;
@@ -4166,6 +4255,17 @@ bool ge_gpu_backend_finish_color_frame(std::uint64_t vblank) noexcept {
         VkPipeline pipeline = pipeline_for(s, batch.draw, strip, cull, ccw, error);
         if (pipeline == VK_NULL_HANDLE) continue;
         vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        {
+            // Clears write their alpha whole; draws use cmd 0xDC's reference and
+            // mask, and write the bits the alpha write mask (cmd 0xE8) lets through.
+            const GeGpuDrawDescriptor &d = batch.draw;
+            const std::uint32_t reference = d.clear_mode ? batch.stencil_value : (d.stencil_test >> 8u) & 0xFFu;
+            const std::uint32_t compare = d.clear_mode ? 0xFFu : (d.stencil_test >> 16u) & 0xFFu;
+            const std::uint32_t write = d.clear_mode ? 0xFFu : ~(d.color_write_mask >> 24u) & 0xFFu;
+            vkCmdSetStencilReference(s.command, VK_STENCIL_FACE_FRONT_AND_BACK, reference);
+            vkCmdSetStencilCompareMask(s.command, VK_STENCIL_FACE_FRONT_AND_BACK, compare);
+            vkCmdSetStencilWriteMask(s.command, VK_STENCIL_FACE_FRONT_AND_BACK, write);
+        }
         VkDeviceSize offset = geometry_base;
         vkCmdBindVertexBuffers(s.command, 0u, 1u, &s.geometry, &offset);
         if (batch.indexed) {
