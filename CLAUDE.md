@@ -64,7 +64,7 @@ SpongeBob. Datos en `~/.local/share/cyborgkitty` (`game/`, `build/`, `memstick/`
 Para todo lo demás del runtime (variables `PSPRECOMP_*`, menú F1, renderer) vale la guía de Ocean Crab:
 `/home/arce/projects/psp-recomp/PSPRecomp/CLAUDE.md`.
 
-## Estado (2026-12-17)
+## Estado (2026-12-18)
 
 Llega al primer nivel: logos de Konami/Hudson, título (fondo en video), nombre (OSK), nivel 1 y menú de estado.
 En el título **círculo** acepta (estilo japonés). Guion headless hasta el nivel:
@@ -75,6 +75,12 @@ En el título **círculo** acepta (estilo japonés). Guion headless hasta el niv
 - `host/rengoku_atrac.cpp` (música), `host/rengoku_mpeg.cpp` (videos PSMF, FFmpeg), `host/rengoku_utility.cpp`
   (OSK con `PSPRECOMP_PLAYER_NAME`; red/compartir/navegador se cierran como cancelados).
 - Renderer: sprites girados (`accumulate_gpu_rectangle`) y texturas dentro de un target (`find_texture_target`:
-  el brillo copia la pantalla en columnas de 32 px).
-- Depuración: `PSPRECOMP_THREAD_DUMP=<cuadro>`, `PSPRECOMP_MPEG_DUMP=<archivo>`, `PSPRECOMP_MPEG_ES_DUMP=<archivo>`.
+  el brillo copia la pantalla en columnas de 32 px que **se repiten**: sin repetirlas salían robots fantasma).
+  **Stencil del PSP** (vive en el alfa del framebuffer): el patrón de hexágonos (`0x040DBE00`) se pinta sobre toda la
+  pantalla con prueba de stencil; en Vulkan hay stencil real (`stencil_key`/`stencil_state`), los dibujos sin stencil no
+  escriben alfa y los targets empiezan con alfa 0.
+- Audio: `sceAudioSetChannelDataLen` (el juego reserva canales de 256 muestras y manda 2048: la música iba 8× rápido).
+- Depuración: `PSPRECOMP_THREAD_DUMP=<cuadro>`, `PSPRECOMP_MPEG_DUMP=<archivo>`, `PSPRECOMP_MPEG_ES_DUMP=<archivo>`,
+  `PSPRECOMP_GE_LIST_DRAWS=<cuadro>` (cada dibujo de ese cuadro con su número) y `PSPRECOMP_GE_SKIP_DRAWS=<a>-<b>`
+  (los omite: bisección por número de dibujo, la forma más rápida de saber quién pinta algo).
 - Falta: `sceLibFont`, guardar (probar `sceUtilitySavedata`), el resto del juego y el DLC; OSK interactivo.
