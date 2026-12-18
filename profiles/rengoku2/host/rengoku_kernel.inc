@@ -560,5 +560,6 @@ void register_rengoku_kernel_hle(psprecomp::Runtime &rt) {
     register_interrupt_hle(rt);
     register_atrac_hle(rt);  // rengoku_atrac.cpp: the music
     register_mpeg_hle(rt);   // rengoku_mpeg.cpp: the movies
+    register_utility_hle(rt);  // rengoku_utility.cpp: keyboard and other dialogs
     register_rengoku_misc_hle(rt);
 }

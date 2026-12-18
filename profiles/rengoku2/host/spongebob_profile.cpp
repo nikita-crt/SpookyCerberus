@@ -2,6 +2,7 @@
 #include "spongebob_profile_internal.hpp"
 #include "rengoku_atrac.hpp"
 #include "rengoku_mpeg.hpp"
+#include "rengoku_utility.hpp"
 #include "spongebob_sas.hpp"
 #include "spongebob_camera_stick.hpp"
 #include "spongebob_audio_output.hpp"

@@ -34,6 +34,7 @@ set(SPONGEBOB_HOST_SOURCES
     host/rengoku_stubs.cpp
     host/rengoku_atrac.cpp
     host/rengoku_mpeg.cpp
+    host/rengoku_utility.cpp
 )
 
 add_executable(Rengoku2Native ${SPONGEBOB_HOST_SOURCES})
