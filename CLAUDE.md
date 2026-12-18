@@ -67,8 +67,10 @@ Para todo lo demás del runtime (variables `PSPRECOMP_*`, menú F1, renderer) va
 ## Estado (2026-12-18)
 
 Llega al primer nivel: logos de Konami/Hudson, título (fondo en video), nombre (OSK), nivel 1 y menú de estado.
-En el título **círculo** acepta (estilo japonés). Guion headless hasta el nivel:
-`PSPRECOMP_INPUT_SCRIPT=1500-1520=0x2000,1800-1815=0x2000,2100-2115=0x2000` (nivel hacia el cuadro ~2400).
+En el título **círculo** acepta (estilo japonés). La intro (película de ~2 870 cuadros) se salta con **START**. Guion
+headless hasta el nivel: `PSPRECOMP_INPUT_SCRIPT=1000-1010=0x8,1300-1320=0x2000,1600-1615=0x2000,1900-1915=0x2000`
+(la película de la historia y luego el nivel hacia el cuadro ~3000). Los guiones de antes de que las películas
+funcionaran (nivel en ~2400) ya no sirven.
 
 - Kernel propio en `host/rengoku_kernel.inc` (semáforos, event flags, sleep/wakeup, lecturas async, interrupción
   VBlank: el juego cuenta cuadros en su handler `0x088838F8`).
@@ -79,6 +81,10 @@ En el título **círculo** acepta (estilo japonés). Guion headless hasta el niv
   **Stencil del PSP** (vive en el alfa del framebuffer): el patrón de hexágonos (`0x040DBE00`) se pinta sobre toda la
   pantalla con prueba de stencil; en Vulkan hay stencil real (`stencil_key`/`stencil_state`), los dibujos sin stencil no
   escriben alfa y los targets empiezan con alfa 0.
+- **Películas** (`rengoku_mpeg.cpp`): los timestamps de `SceMpegAu` van palabra alta y luego baja (al revés el reloj del
+  audio quedaba en 0 y el video se detenía a los 50 cuadros). El juego copia cada imagen al framebuffer con
+  `sceDmacMemcpy`, sin el GE: `note_vram_copy` lo anota y `present_display_frame` muestra la VRAM mientras haya copias
+  recientes al framebuffer mostrado. `PSPRECOMP_MPEG_LOG` traza cada llamada.
 - Audio: `sceAudioSetChannelDataLen` (el juego reserva canales de 256 muestras y manda 2048: la música iba 8× rápido).
 - Depuración: `PSPRECOMP_THREAD_DUMP=<cuadro>`, `PSPRECOMP_MPEG_DUMP=<archivo>`, `PSPRECOMP_MPEG_ES_DUMP=<archivo>`,
   `PSPRECOMP_GE_LIST_DRAWS=<cuadro>` (cada dibujo de ese cuadro con su número) y `PSPRECOMP_GE_SKIP_DRAWS=<a>-<b>`
@@ -86,4 +92,5 @@ En el título **círculo** acepta (estilo japonés). Guion headless hasta el niv
 - Menú F1 adaptado: Cyborg Kitty (versión de `launcher/CMakeLists.txt`) | Settings | Game | Developer (texturas). Lo de
   SpongeBob (trucos, co-op, niveles, distancia de dibujo, 60 fps, cámara con stick...) se quitó: su código usaba
   direcciones de SpongeBob. Modo foto sí (cámara libre), sin congelar el mundo. Datos en `~/.local/share/cyborgkitty`.
-- Falta: `sceLibFont`, guardar (probar `sceUtilitySavedata`), el resto del juego y el DLC; OSK interactivo.
+- Guardar funciona (terminal → Load Data → Continue Game); `ms0:` de getstat/open va a la tarjeta, como el diálogo.
+- Falta: `sceLibFont`, el resto del juego; OSK interactivo.
