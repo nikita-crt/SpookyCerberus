@@ -1,9 +1,9 @@
 #!/bin/bash
-# A small FFmpeg for the launcher's media (the XMB animation and music, and the
-# movie player): packaging/ffmpeg/build.sh <prefix> [mingw <llvm-mingw folder>]
+# A small FFmpeg for the launcher's media (the XMB animation and music) and the
+# game's music and movies: packaging/ffmpeg/build.sh <prefix> [mingw <llvm-mingw folder>]
 #
-# Only what the game's files need: H.264 in MPEG-PS (ICON1.PMF), ATRAC3+ in WAV
-# (SND0.AT3) and Bink (the movies), plus swscale and swresample. Shared
+# Only what the game's files need: H.264 in MPEG-PS (ICON1.PMF, the PSMF movies),
+# ATRAC3 and ATRAC3+ (SND0.AT3, the music), plus swscale and swresample. Shared
 # libraries, LGPL 2.1 (no --enable-gpl, no --enable-nonfree), no external
 # libraries. The source is kept next to the prefix, in <prefix>.src. nasm, if
 # installed, adds the assembly optimizations.
@@ -39,8 +39,8 @@ cd "$build"
     --disable-everything --disable-avdevice --disable-avfilter --disable-postproc \
     --enable-avcodec --enable-avformat --enable-swscale --enable-swresample \
     --enable-protocol=file \
-    --enable-demuxer=mpegps,wav,bink --enable-parser=h264,hevc \
-    --enable-decoder=h264,atrac3p,bink,binkaudio_dct,binkaudio_rdft
+    --enable-demuxer=mpegps,wav --enable-parser=h264,hevc \
+    --enable-decoder=h264,atrac3,atrac3p
 # hevc parser: 7.1.1's H.264 SEI code needs aom_film_grain.o, which only HEVC builds.
 make -j"$(nproc)"
 make install
