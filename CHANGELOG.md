@@ -2,7 +2,7 @@
 
 From 0.80.2 down, the entries are Ocean Crab's, the project Cyborg Kitty is forked from.
 
-## Unreleased (Cyborg Kitty)
+## 0.0.3 (Cyborg Kitty)
 
 ### Added
 - The robots' parts wear their skins in Models, and the skins (about 170 more pictures, 845 in all) are in Textures:
