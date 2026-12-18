@@ -3043,5 +3043,8 @@ void spongebob_profile_tick(psprecomp::Runtime &rt) {
     if (ge_gpu_backend_active()) ge_gpu_backend_apply_live_settings();
 }
 
+// Frames presented so far, for debugging aids outside this file.
+std::uint64_t presented_frame_count() noexcept { return frame_present_count; }
+
 } // namespace spongebob
 

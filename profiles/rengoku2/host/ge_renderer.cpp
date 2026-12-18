@@ -41,6 +41,7 @@
 #endif
 
 namespace spongebob {
+std::uint64_t presented_frame_count() noexcept;
 
 // ---------------------------------------------------------------------------
 // PSPRECOMP_GE_UNSUPPORTED_DIAG (see ge_diag.hpp).
@@ -4073,6 +4074,39 @@ bool render_ge_primitive(psprecomp::GuestMemory &memory,
         g_ge_vertex_count += count;
     }
 
+    // PSPRECOMP_GE_SKIP_DRAWS=<first>-<last>: drop those draws (counted from 0 in
+    // each presented frame), to find which draw paints something.
+    static const std::pair<std::uint32_t, std::uint32_t> skipped_draws = [] {
+        std::pair<std::uint32_t, std::uint32_t> range{1u, 0u};
+        if (const char *text = std::getenv("PSPRECOMP_GE_SKIP_DRAWS")) {
+            char *end = nullptr;
+            range.first = static_cast<std::uint32_t>(std::strtoul(text, &end, 10));
+            range.second = *end == '-' ? static_cast<std::uint32_t>(std::strtoul(end + 1, nullptr, 10)) : range.first;
+        }
+        return range;
+    }();
+    static std::uint64_t draw_frame = 0u;
+    static std::uint32_t draw_in_frame = 0u;
+    if (presented_frame_count() != draw_frame) { draw_frame = presented_frame_count(); draw_in_frame = 0u; }
+    const std::uint32_t this_draw = draw_in_frame++;
+    // PSPRECOMP_GE_LIST_DRAWS=<frame>: print every draw of that frame (number, texture, target).
+    static const std::uint64_t list_draws_frame = [] {
+        const char *text = std::getenv("PSPRECOMP_GE_LIST_DRAWS");
+        return text != nullptr ? std::strtoull(text, nullptr, 10) : 0ull;
+    }();
+    if (list_draws_frame != 0u && draw_frame == list_draws_frame) {
+        std::fprintf(stderr, "[ge-draw] #%u tex=%08X fmt=%u fb=%06X prim=%u n=%u through=%u blend=%06X matalpha=%02X atest=%06X\n",
+                     this_draw, (data24(commands[0x1Eu]) & 1u) ? texture_address(commands, 0u) : 0u,
+                     data24(commands[0xC3u]) & 0xFu, data24(commands[0x9Cu]), primitive, count,
+                     layout.through ? 1u : 0u, data24(commands[0xDFu]), data24(commands[0x58u]) & 0xFFu,
+                     (data24(commands[0x22u]) & 1u) ? data24(commands[0xDBu]) : 0u);
+    }
+    if (this_draw >= skipped_draws.first && this_draw <= skipped_draws.second) {
+        const std::uint32_t skip_isize = index_size(layout.index_type);
+        if (skip_isize == 0u) stats.next_vertex_address = vertex_address + count * layout.stride;
+        else stats.next_index_address = index_address + count * skip_isize;
+        return true;
+    }
     // PSPRECOMP_GE_SKIP_TEXTURE=<addr,addr,...>: drop every draw that samples
     // one of these texture addresses (debug aid to identify which texture an
     // on-screen object uses by comparing frame dumps).
@@ -4160,6 +4194,8 @@ bool render_ge_primitive(psprecomp::GuestMemory &memory,
         std::fprintf(stderr, " fb=%06X/%06X z=%06X/%06X zfunc=%u zmask=%u shade=%u", data24(commands[0x9Cu]),
                      data24(commands[0x9Du]), data24(commands[0x9Eu]), data24(commands[0x9Fu]),
                      data24(commands[0xDEu]) & 7u, data24(commands[0xE7u]) & 1u, data24(commands[0x50u]) & 1u);
+        std::fprintf(stderr, " stencil=%u/%06X/%06X amask=%02X", data24(commands[0x24u]) & 1u, data24(commands[0xDCu]),
+                     data24(commands[0xDDu]), data24(commands[0xE9u]) & 0xFFu);
         std::fprintf(stderr, " light=%u ctype=%u col:", data24(commands[0x17u]) & 1u, layout.color_type);
         for (std::uint32_t k = 0u; k < std::min<std::uint32_t>(count, 4u) && layout.color_type != 0u; ++k) {
             std::uint32_t vi = k;
