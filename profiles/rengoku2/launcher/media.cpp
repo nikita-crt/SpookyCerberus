@@ -20,7 +20,9 @@
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
+#include <libavutil/channel_layout.h>
 #include <libavutil/imgutils.h>
+#include <libavutil/mem.h>
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
 }
@@ -202,7 +204,34 @@ std::size_t Mixer::movie_queued() {
 #ifdef CYBORGKITTY_MEDIA
 namespace {
 
+// A file in memory, for FFmpeg to read as if from disk.
+struct Memory {
+    const std::vector<std::uint8_t> *bytes{};
+    std::size_t at{};
+    static int read(void *self, std::uint8_t *out, int size) {
+        auto &m = *static_cast<Memory *>(self);
+        const std::size_t left = m.bytes->size() - m.at;
+        if (left == 0u) return AVERROR_EOF;
+        const std::size_t n = std::min(left, static_cast<std::size_t>(size));
+        std::memcpy(out, m.bytes->data() + m.at, n);
+        m.at += n;
+        return static_cast<int>(n);
+    }
+    static std::int64_t seek(void *self, std::int64_t offset, int whence) {
+        auto &m = *static_cast<Memory *>(self);
+        if (whence == AVSEEK_SIZE) return static_cast<std::int64_t>(m.bytes->size());
+        const std::int64_t base = (whence & 3) == SEEK_CUR ? static_cast<std::int64_t>(m.at)
+                                : (whence & 3) == SEEK_END ? static_cast<std::int64_t>(m.bytes->size()) : 0;
+        const std::int64_t to = base + offset;
+        if (to < 0 || to > static_cast<std::int64_t>(m.bytes->size())) return -1;
+        m.at = static_cast<std::size_t>(to);
+        return to;
+    }
+};
+
 struct Input {
+    Memory memory;
+    AVIOContext *io{};
     AVFormatContext *format{};
     AVCodecContext *video{};
     AVCodecContext *audio{};
@@ -221,6 +250,8 @@ struct Input {
         avcodec_free_context(&video);
         avcodec_free_context(&audio);
         avformat_close_input(&format);
+        if (io != nullptr) av_freep(&io->buffer);
+        avio_context_free(&io);
     }
 
     AVCodecContext *open_stream(int index) {
@@ -237,10 +268,20 @@ struct Input {
         return context;
     }
 
-    // Empty when it opened.
-    std::string open(const fs::path &file, bool want_video, bool want_audio) {
+    // Empty when it opened. With `bytes`, the file is read from memory (and `file` is ignored).
+    std::string open(const fs::path &file, bool want_video, bool want_audio, const std::vector<std::uint8_t> *bytes = nullptr) {
         av_log_set_level(AV_LOG_QUIET);
-        if (avformat_open_input(&format, file.string().c_str(), nullptr, nullptr) < 0) return "Cannot open the file.";
+        if (bytes != nullptr) {
+            memory = Memory{bytes, 0u};
+            constexpr int kBuffer = 64 * 1024;
+            auto *buffer = static_cast<std::uint8_t *>(av_malloc(kBuffer));
+            io = avio_alloc_context(buffer, kBuffer, 0, &memory, &Memory::read, nullptr, &Memory::seek);
+            format = avformat_alloc_context();
+            if (io == nullptr || format == nullptr) return "Out of memory.";
+            format->pb = io;
+        }
+        if (avformat_open_input(&format, bytes != nullptr ? nullptr : file.string().c_str(), nullptr, nullptr) < 0)
+            return "Cannot open the file.";
         if (avformat_find_stream_info(format, nullptr) < 0) return "Cannot read the file.";
         if (want_video) {
             video_stream = av_find_best_stream(format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
@@ -359,11 +400,14 @@ std::optional<Clip> decode_clip([[maybe_unused]] const fs::path &file, [[maybe_u
 #endif
 }
 
-std::vector<float> decode_music([[maybe_unused]] const fs::path &file) {
+namespace {
+
+std::vector<float> decode_music_from([[maybe_unused]] const fs::path &file,
+                                     [[maybe_unused]] const std::vector<std::uint8_t> *bytes) {
     std::vector<float> samples;
 #ifdef CYBORGKITTY_MEDIA
     Input input;
-    if (!input.open(file, false, true).empty() || input.audio == nullptr) return samples;
+    if (!input.open(file, false, true, bytes).empty() || input.audio == nullptr) return samples;
     const auto take = [&](AVFrame *sound) {
         const std::vector<float> part = input.to_stereo(sound);
         samples.insert(samples.end(), part.begin(), part.end());
@@ -372,6 +416,293 @@ std::vector<float> decode_music([[maybe_unused]] const fs::path &file) {
     }
 #endif
     return samples;
+}
+
+}  // namespace
+
+std::vector<float> decode_music(const fs::path &file) { return decode_music_from(file, nullptr); }
+std::vector<float> decode_music(const std::vector<std::uint8_t> &bytes) { return decode_music_from({}, &bytes); }
+
+// --- PSMF movies ---
+//
+// The header (big-endian): "PSMF" and a version; 0x08 where the stream starts
+// (0x800), 0x0C its size; 0x54 and 0x5A the first and last time stamps, 6 bytes
+// each at 90 kHz. The stream is MPEG-2 program stream in 2048-byte packs: video
+// in PES packets 0xE0 (H.264), sound in private stream 1, 0xBD (a sub-stream id
+// and 3 more bytes, then ATRAC3plus frames, each behind an 8-byte header that
+// starts 0x0F 0xD0 and gives the frame's size). The same split the game's own
+// movie player does (host/rengoku_mpeg.cpp).
+
+namespace {
+
+constexpr std::size_t kPack = 2048u;
+constexpr double kFrameTime = 1001.0 / 30000.0;  // 29.97 frames a second
+
+std::uint32_t big32(const std::uint8_t *p) {
+    return (std::uint32_t{p[0]} << 24u) | (std::uint32_t{p[1]} << 16u) | (std::uint32_t{p[2]} << 8u) | p[3];
+}
+
+std::uint64_t big48(const std::uint8_t *p) { return (std::uint64_t{big32(p)} << 16u) | (std::uint64_t{p[4]} << 8u) | p[5]; }
+
+}  // namespace
+
+struct Movie::State {
+    std::vector<std::uint8_t> psmf;
+    std::size_t at{};   // the next pack
+    std::size_t end{};  // where the stream ends
+    std::vector<std::uint8_t> video_es, audio_es;
+#ifdef CYBORGKITTY_MEDIA
+    AVCodecContext *video{};
+    AVCodecParserContext *parser{};
+    AVCodecContext *audio{};
+    AVPacket *packet{av_packet_alloc()};
+    AVFrame *frame{av_frame_alloc()};
+    SwsContext *scale{};
+    SwrContext *resample{};
+    ~State() {
+        av_frame_free(&frame);
+        av_packet_free(&packet);
+        av_parser_close(parser);
+        avcodec_free_context(&video);
+        avcodec_free_context(&audio);
+        sws_freeContext(scale);
+        swr_free(&resample);
+    }
+#endif
+};
+
+Movie::Movie(std::vector<std::uint8_t> psmf, Mixer &mixer, bool sound, double speed)
+    : mixer_(mixer), speed_(speed), state_(std::make_unique<State>()) {
+#ifdef CYBORGKITTY_MEDIA
+    State &s = *state_;
+    s.psmf = std::move(psmf);
+    if (s.psmf.size() < kPack || std::memcmp(s.psmf.data(), "PSMF", 4) != 0) {
+        error_ = "This is not a PSMF movie.";
+        return;
+    }
+    s.at = big32(s.psmf.data() + 8);
+    s.end = std::min<std::size_t>(s.psmf.size(), s.at + big32(s.psmf.data() + 12));
+    const std::uint64_t first = big48(s.psmf.data() + 0x54), last = big48(s.psmf.data() + 0x5A);
+    if (last > first) duration_ = static_cast<double>(last - first) / 90000.0;
+    const AVCodec *codec = avcodec_find_decoder(AV_CODEC_ID_H264);
+    if (codec != nullptr) {
+        s.video = avcodec_alloc_context3(codec);
+        s.parser = av_parser_init(AV_CODEC_ID_H264);
+        if (s.video != nullptr && avcodec_open2(s.video, codec, nullptr) < 0) avcodec_free_context(&s.video);
+    }
+    if (s.video == nullptr || s.parser == nullptr) {
+        error_ = "This build cannot decode H.264 video.";
+        return;
+    }
+    has_audio_ = sound && mixer.open() && avcodec_find_decoder(AV_CODEC_ID_ATRAC3P) != nullptr;
+    ok_ = true;
+    if (has_audio_) mixer_.movie_clear();
+    start_ticks_ = SDL_GetTicks64();
+    thread_ = std::thread([this] { decode(); });
+#else
+    (void)psmf, (void)sound;
+    error_ = "This build of Cyborg Kitty cannot play movies (it was built without FFmpeg).";
+#endif
+}
+
+Movie::~Movie() {
+    stop_ = true;
+    if (thread_.joinable()) thread_.join();
+    if (has_audio_) mixer_.movie_clear();
+}
+
+// One pack into the video and audio streams.
+bool Movie::demux_pack() {
+    State &s = *state_;
+    if (s.at + kPack > s.end) return false;
+    const std::uint8_t *pack = s.psmf.data() + s.at;
+    s.at += kPack;
+    std::size_t at = 0u;
+    while (at + 6u <= kPack) {
+        if (pack[at] != 0u || pack[at + 1] != 0u || pack[at + 2] != 1u) {
+            ++at;
+            continue;
+        }
+        const std::uint8_t code = pack[at + 3];
+        if (code == 0xBAu) {  // the pack header
+            if (at + 14u > kPack) break;
+            at += 14u + (pack[at + 13] & 7u);
+            continue;
+        }
+        const std::size_t body = at + 6u;
+        const std::size_t end = std::min(body + ((std::size_t{pack[at + 4]} << 8u) | pack[at + 5]), kPack);
+        if ((code == 0xE0u || (code == 0xBDu && has_audio_)) && end > body + 3u) {
+            std::size_t payload = body + 3u + pack[body + 2];  // past the PES header
+            if (code == 0xBDu) payload += 4u;                  // the sub-stream id and 3 bytes
+            std::vector<std::uint8_t> &out = code == 0xE0u ? s.video_es : s.audio_es;
+            if (payload < end) out.insert(out.end(), pack + payload, pack + end);
+        }
+        at = end;
+    }
+    return true;
+}
+
+void Movie::decode_video([[maybe_unused]] bool flush) {
+#ifdef CYBORGKITTY_MEDIA
+    State &s = *state_;
+    const auto drain = [&] {
+        while (avcodec_receive_frame(s.video, s.frame) == 0) {
+            const AVFrame *f = s.frame;
+            s.scale = sws_getCachedContext(s.scale, f->width, f->height, static_cast<AVPixelFormat>(f->format), width_,
+                                           height_, AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr, nullptr);
+            Frame frame{static_cast<double>(frames_made_++) * kFrameTime,
+                        std::vector<std::uint8_t>(static_cast<std::size_t>(width_) * height_ * 4u)};
+            if (s.scale != nullptr) {
+                std::uint8_t *planes[1] = {frame.rgba.data()};
+                const int pitch[1] = {width_ * 4};
+                sws_scale(s.scale, f->data, f->linesize, 0, f->height, planes, pitch);
+            }
+            av_frame_unref(s.frame);
+            const std::lock_guard<std::mutex> lock(mutex_);
+            frames_.push_back(std::move(frame));
+        }
+    };
+    const auto send = [&](const std::uint8_t *data, int size) {
+        if (size <= 0 || av_new_packet(s.packet, size) != 0) return;
+        std::memcpy(s.packet->data, data, static_cast<std::size_t>(size));  // `data` may point into video_es
+        avcodec_send_packet(s.video, s.packet);
+        av_packet_unref(s.packet);
+        drain();
+    };
+    std::size_t used_total = 0u;
+    while (used_total < s.video_es.size()) {
+        std::uint8_t *data = nullptr;
+        int size = 0;
+        const int used = av_parser_parse2(s.parser, s.video, &data, &size, s.video_es.data() + used_total,
+                                          static_cast<int>(s.video_es.size() - used_total), AV_NOPTS_VALUE, AV_NOPTS_VALUE, 0);
+        if (used <= 0 && size <= 0) break;
+        send(data, size);
+        used_total += static_cast<std::size_t>(std::max(used, 0));
+    }
+    s.video_es.erase(s.video_es.begin(), s.video_es.begin() + static_cast<std::ptrdiff_t>(used_total));
+    if (flush) {
+        std::uint8_t *data = nullptr;
+        int size = 0;
+        av_parser_parse2(s.parser, s.video, &data, &size, nullptr, 0, AV_NOPTS_VALUE, AV_NOPTS_VALUE, 0);
+        send(data, size);
+        avcodec_send_packet(s.video, nullptr);
+        drain();
+    }
+#endif
+}
+
+void Movie::decode_audio() {
+#ifdef CYBORGKITTY_MEDIA
+    State &s = *state_;
+    std::vector<std::uint8_t> &es = s.audio_es;
+    std::size_t at = 0u;
+    while (true) {
+        while (at + 1u < es.size() && !(es[at] == 0x0Fu && es[at + 1] == 0xD0u)) ++at;
+        if (at + 8u > es.size()) break;
+        const std::size_t frame_bytes = ((((es[at + 2] & 3u) << 8u) | es[at + 3]) * 8u) + 8u;
+        if (at + 8u + frame_bytes > es.size()) break;
+        if (s.audio == nullptr) {
+            const AVCodec *codec = avcodec_find_decoder(AV_CODEC_ID_ATRAC3P);
+            s.audio = avcodec_alloc_context3(codec);
+            av_channel_layout_default(&s.audio->ch_layout, std::max(1, (es[at + 2] >> 2u) & 7));
+            s.audio->sample_rate = 44100;
+            s.audio->block_align = static_cast<int>(frame_bytes);
+            if (avcodec_open2(s.audio, codec, nullptr) < 0) avcodec_free_context(&s.audio);
+        }
+        if (s.audio != nullptr && av_new_packet(s.packet, static_cast<int>(frame_bytes)) == 0) {
+            std::memcpy(s.packet->data, es.data() + at + 8u, frame_bytes);
+            if (avcodec_send_packet(s.audio, s.packet) >= 0) {
+                while (avcodec_receive_frame(s.audio, s.frame) == 0) {
+                    const AVFrame *f = s.frame;
+                    if (s.resample == nullptr) {
+                        AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
+                        if (swr_alloc_set_opts2(&s.resample, &stereo, AV_SAMPLE_FMT_FLT, kMixRate, &f->ch_layout,
+                                                static_cast<AVSampleFormat>(f->format), f->sample_rate, 0, nullptr) < 0 ||
+                            swr_init(s.resample) < 0)
+                            swr_free(&s.resample);
+                    }
+                    if (s.resample != nullptr) {
+                        const int most = swr_get_out_samples(s.resample, f->nb_samples);
+                        std::vector<float> out(static_cast<std::size_t>(std::max(most, 0)) * 2u);
+                        std::uint8_t *planes[1] = {reinterpret_cast<std::uint8_t *>(out.data())};
+                        const int made = swr_convert(s.resample, planes, most,
+                                                     const_cast<const std::uint8_t **>(f->extended_data), f->nb_samples);
+                        if (made > 0) mixer_.movie_push(out.data(), static_cast<std::size_t>(made));
+                    }
+                    av_frame_unref(s.frame);
+                }
+            }
+            av_packet_unref(s.packet);
+        }
+        at += 8u + frame_bytes;
+    }
+    es.erase(es.begin(), es.begin() + static_cast<std::ptrdiff_t>(at));
+#endif
+}
+
+void Movie::decode() {
+    while (!stop_) {
+        // Stay a little ahead of the clock.
+        bool full;
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            full = frames_.size() >= 12u;
+        }
+        if (has_audio_ && mixer_.movie_queued() > static_cast<std::size_t>(kMixRate)) full = true;
+        if (has_audio_ && mixer_.movie_queued() < static_cast<std::size_t>(kMixRate / 4)) full = false;
+        if (full) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            continue;
+        }
+        if (!demux_pack()) {
+            decode_video(true);
+            break;
+        }
+        decode_video(false);
+        if (has_audio_) decode_audio();
+    }
+    done_ = true;
+}
+
+double Movie::position() const {
+    if (has_audio_) return static_cast<double>(mixer_.movie_played()) / kMixRate;
+    const std::uint64_t now = paused_ ? paused_at_ : SDL_GetTicks64();
+    return static_cast<double>(now - start_ticks_ - paused_ticks_) / 1000.0 * speed_;
+}
+
+void Movie::set_paused(bool paused) {
+    if (paused == paused_) return;
+    if (paused) paused_at_ = SDL_GetTicks64();
+    else paused_ticks_ += SDL_GetTicks64() - paused_at_;
+    paused_ = paused;
+    mixer_.set_movie_paused(paused);
+}
+
+bool Movie::finished() const {
+    if (!ok_) return true;
+    if (!done_) return false;
+    auto &self = const_cast<Movie &>(*this);
+    const std::lock_guard<std::mutex> lock(self.mutex_);
+    return frames_.empty() && (!has_audio_ || self.mixer_.movie_queued() == 0u);
+}
+
+bool Movie::take_frame(std::vector<std::uint8_t> &rgba) {
+    const double now = position();
+    const std::lock_guard<std::mutex> lock(mutex_);
+    bool changed = false;
+    // The latest frame that is due; late ones are dropped.
+    while (!frames_.empty() && frames_.front().time <= now + 0.005) {
+        rgba = std::move(frames_.front().rgba);
+        frames_.pop_front();
+        changed = true;
+    }
+    // Audio ran out first (or there is none left): show what remains at its pace.
+    if (!changed && done_ && has_audio_ && !frames_.empty() && mixer_.movie_queued() == 0u) {
+        rgba = std::move(frames_.front().rgba);
+        frames_.pop_front();
+        changed = true;
+    }
+    return changed;
 }
 
 }  // namespace cyborgkitty

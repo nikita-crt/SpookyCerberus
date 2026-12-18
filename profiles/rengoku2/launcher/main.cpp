@@ -2,6 +2,8 @@
 //   CyborgKitty [--disc <iso>] [--eboot <decrypted EBOOT>] [--build] [--play]
 // Adapted from Ocean Crab's launcher: the same steps, without its SpongeBob viewers.
 
+#include "archive.hpp"
+#include "catalog.hpp"
 #include "media.hpp"
 #include "history.hpp"
 #include "platform.hpp"
@@ -177,6 +179,9 @@ void style(float scale, const fs::path &font) {
     s.Colors[ImGuiCol_HeaderHovered] = {0.40f, 0.30f, 0.50f, 0.8f};
     s.Colors[ImGuiCol_HeaderActive] = {0.46f, 0.34f, 0.56f, 1.f};
     s.Colors[ImGuiCol_CheckMark] = {0.95f, 0.78f, 0.35f, 1.f};
+    s.Colors[ImGuiCol_TitleBg] = {0.20f, 0.15f, 0.26f, 1.f};
+    s.Colors[ImGuiCol_TitleBgActive] = {0.30f, 0.20f, 0.38f, 1.f};
+    s.Colors[ImGuiCol_ScrollbarGrab] = {0.36f, 0.30f, 0.44f, 1.f};
     s.Colors[ImGuiCol_NavCursor] = {0.95f, 0.78f, 0.35f, 1.f};
     s.Colors[ImGuiCol_TextDisabled] = {0.66f, 0.62f, 0.72f, 1.f};
 }
@@ -207,6 +212,16 @@ private:
     void background();
     void header();
     void music_controls();
+    // The game's movies (catalog.hpp), and its music to choose from.
+    void movies_list();
+    void movie_player();
+    void play_movie(const MovieFile &movie);
+    void stop_movie();
+    void background_movie_frame();
+    void stop_background_movie();
+    void play_track(std::size_t index);
+    [[nodiscard]] std::size_t random_track() const;
+    [[nodiscard]] unsigned music_plays() const;
     // The History page (history.hpp): the game's story, in chapters.
     void history_page();
     void history_paragraph(const char *text, float width);
@@ -257,6 +272,29 @@ private:
     std::uint64_t opened_at_{};
     bool music_on_{true};
     bool open_eboot_help_{};
+    // The game's archive (archive.hpp), read by the media job.
+    std::unique_ptr<GameArchive> archive_;
+    // The music to choose from, and the one picked.
+    std::vector<MusicTrack> tracks_;
+    std::size_t track_{};
+    std::future<std::vector<float>> track_job_;
+    // Shuffle: a random track after each, played through (several times when short) and faded out.
+    bool shuffle_{};
+    // The story's movies behind the main page: silent, a little faster.
+    bool movie_background_{true};
+    std::unique_ptr<Movie> background_movie_;
+    SDL_Texture *background_movie_texture_{};
+    std::vector<std::uint8_t> background_movie_pixels_;
+    int background_movie_at_{-1};
+    std::uint64_t background_movie_started_{};
+    // The movie player.
+    std::vector<MovieFolder> movies_;
+    bool open_movies_{};
+    std::unique_ptr<Movie> movie_;
+    std::string movie_title_;
+    SDL_Texture *movie_texture_{};
+    std::vector<std::uint8_t> movie_pixels_;
+    std::uint64_t movie_mouse_at_{};
 };
 
 bool Window::open() {
@@ -292,6 +330,8 @@ bool Window::open() {
 }
 
 void Window::close() {
+    stop_movie();
+    stop_background_movie();
     mixer_.reset();
     for (SDL_Texture **texture : {&background_, &icon_, &clip_texture_}) {
         if (*texture != nullptr) SDL_DestroyTexture(*texture);
@@ -560,12 +600,33 @@ SDL_Texture *Window::texture_of(const Image &image) {
 void Window::load_media() {
     if (!mixer_) mixer_ = std::make_unique<Mixer>();
     music_on_ = launcher_setting(where_, "Music", "true") != "false";
+    movie_background_ = launcher_setting(where_, "MovieBackground", "true") != "false";
     if (media_loaded_ || media_job_.valid() || !fs::exists(psp_game())) return;
-    media_job_ = std::async(std::launch::async, [this, folder = psp_game()] {
+    media_job_ = std::async(std::launch::async, [this, folder = psp_game(), wanted = launcher_setting(where_, "MusicTrack")] {
         background_image_ = load_png(folder / "PIC1.PNG");
         icon_image_ = load_png(folder / "ICON0.PNG");
         clip_ = decode_clip(folder / "ICON1.PMF");
-        music_ = decode_music(folder / "SND0.AT3");
+        try {
+            archive_ = std::make_unique<GameArchive>(folder / "USRDIR");
+            movies_ = find_movies(*archive_);
+            tracks_ = find_music(*archive_);
+        } catch (const std::exception &e) {
+            std::cerr << "[media] " << e.what() << std::endl;
+        }
+        if (fs::exists(folder / "SND0.AT3")) tracks_.insert(tracks_.begin(), MusicTrack{-1, "PSP menu theme"});
+        track_ = 0u;
+        shuffle_ = wanted == "shuffle" && tracks_.size() > 1u;
+        if (shuffle_) track_ = random_track();
+        for (std::size_t i = 0u; i < tracks_.size(); ++i)
+            if (std::to_string(tracks_[i].number) == wanted) track_ = i;
+        if (track_ < tracks_.size()) {
+            const MusicTrack &track = tracks_[track_];
+            if (track.number < 0) {
+                music_ = decode_music(folder / "SND0.AT3");
+            } else if (const ArchiveEntry *entry = archive_->find(track.number)) {
+                music_ = decode_music(archive_->read(*entry));
+            }
+        }
     });
 }
 
@@ -592,10 +653,89 @@ void Window::media_frame() {
             clip_shown_ = frame;
         }
     }
-    if (mixer_ && mixer_->open()) {
-        if (!music_.empty() && !mixer_->has_music()) mixer_->set_music(music_);
-        mixer_->set_music_volume(music_on_ ? 0.8f : 0.f);
+    if (track_job_.valid() && track_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        music_ = track_job_.get();
+        if (mixer_ && !music_.empty()) mixer_->set_music(music_, music_plays());
     }
+    if (mixer_ && mixer_->open()) {
+        if (!music_.empty() && !mixer_->has_music()) mixer_->set_music(music_, music_plays());
+        if (shuffle_ && !track_job_.valid() && mixer_->music_ended()) play_track(random_track());
+        mixer_->set_music_volume(music_on_ && movie_ == nullptr ? 0.8f : 0.f);
+    }
+    background_movie_frame();
+}
+
+// The story's movies, one after another in a random order, silent and 1.25x as
+// fast, behind the main page (PIC1 shows until the first frame).
+void Window::background_movie_frame() {
+    std::vector<const MovieFile *> list;
+    for (const MovieFolder &folder : movies_)
+        for (const MovieFile &movie : folder.movies)
+            if (movie.background) list.push_back(&movie);
+    const bool wanted = movie_background_ && media_available() && movie_ == nullptr && !history_open_ && !list.empty() &&
+                        archive_ != nullptr;
+    if (!wanted) {
+        stop_background_movie();
+        return;
+    }
+    if (background_movie_ == nullptr || background_movie_->finished()) {
+        static std::mt19937 random{std::random_device{}()};
+        std::size_t next = random() % list.size();
+        if (list.size() > 1u && list[next]->number == background_movie_at_) next = (next + 1u) % list.size();
+        background_movie_at_ = list[next]->number;
+        background_movie_.reset();
+        const ArchiveEntry *entry = archive_->find(background_movie_at_);
+        if (entry != nullptr) background_movie_ = std::make_unique<Movie>(archive_->read(*entry), *mixer_, false, 1.25);
+        if (background_movie_ == nullptr || !background_movie_->ok()) {
+            background_movie_.reset();
+            movie_background_ = false;  // do not try every frame
+            return;
+        }
+        background_movie_started_ = SDL_GetTicks64();
+        if (background_movie_texture_ == nullptr)
+            background_movie_texture_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING,
+                                                          background_movie_->width(), background_movie_->height());
+        background_movie_pixels_.clear();
+    }
+    std::vector<std::uint8_t> pixels;
+    if (background_movie_->take_frame(pixels) && background_movie_texture_ != nullptr &&
+        pixels.size() == static_cast<std::size_t>(background_movie_->width()) * background_movie_->height() * 4u) {
+        SDL_UpdateTexture(background_movie_texture_, nullptr, pixels.data(), background_movie_->width() * 4);
+        background_movie_pixels_ = std::move(pixels);
+    }
+}
+
+void Window::stop_background_movie() {
+    background_movie_.reset();
+    if (background_movie_texture_ != nullptr) SDL_DestroyTexture(background_movie_texture_);
+    background_movie_texture_ = nullptr;
+    background_movie_pixels_.clear();
+}
+
+void Window::play_track(std::size_t index) {
+    track_ = index;
+    if (shuffle_) std::cout << "[music] Shuffle: " << tracks_[index].title << std::endl;
+    GameArchive *archive = archive_.get();
+    track_job_ = std::async(std::launch::async, [track = tracks_[index], folder = psp_game(), archive] {
+        if (track.number < 0) return decode_music(folder / "SND0.AT3");
+        const ArchiveEntry *entry = archive != nullptr ? archive->find(track.number) : nullptr;
+        return entry != nullptr ? decode_music(archive->read(*entry)) : std::vector<float>{};
+    });
+}
+
+// Any but the one playing.
+std::size_t Window::random_track() const {
+    static std::mt19937 random{std::random_device{}()};
+    if (tracks_.size() < 2u) return 0u;
+    const std::size_t pick = std::uniform_int_distribution<std::size_t>(0u, tracks_.size() - 2u)(random);
+    return pick >= track_ ? pick + 1u : pick;
+}
+
+// Shuffled, a track plays for two minutes or so (short ones loop), and ends where a loop does.
+unsigned Window::music_plays() const {
+    if (!shuffle_) return 0u;
+    const double seconds = static_cast<double>(music_.size() / 2u) / kMixRate;
+    return seconds <= 0.0 ? 1u : std::max(1u, static_cast<unsigned>(std::ceil(120.0 / seconds)));
 }
 
 void Window::background() {
@@ -613,19 +753,69 @@ void Window::background() {
     draw->AddRectFilled(view->Pos, {view->Pos.x + view->Size.x, view->Pos.y + view->Size.y}, IM_COL32(18, 15, 26, 255));
     draw->AddImage(reinterpret_cast<ImTextureID>(background_), corner, {corner.x + width, corner.y + height}, {0, 0},
                    {1, 1}, IM_COL32(255, 255, 255, static_cast<int>(255 * fade)));
+    if (background_movie_ != nullptr && background_movie_texture_ != nullptr && !background_movie_pixels_.empty()) {
+        // The movie fills the window too, fading in over PIC1.
+        const float aspect = static_cast<float>(background_movie_->width()) / static_cast<float>(background_movie_->height());
+        float movie_width = view->Size.x, movie_height = movie_width / aspect;
+        if (movie_height < view->Size.y) {
+            movie_height = view->Size.y;
+            movie_width = movie_height * aspect;
+        }
+        const ImVec2 at{view->Pos.x + (view->Size.x - movie_width) * 0.5f, view->Pos.y + (view->Size.y - movie_height) * 0.5f};
+        const float shown = std::min(1.f, static_cast<float>(SDL_GetTicks64() - background_movie_started_) / 800.f);
+        draw->AddImage(reinterpret_cast<ImTextureID>(background_movie_texture_), at, {at.x + movie_width, at.y + movie_height},
+                       {0, 0}, {1, 1}, IM_COL32(255, 255, 255, static_cast<int>(255 * shown * fade)));
+    }
     const ImU32 dark = IM_COL32(12, 10, 18, 230), clear = IM_COL32(12, 10, 18, 70);
     draw->AddRectFilledMultiColor(view->Pos, {view->Pos.x + view->Size.x * 0.68f, view->Pos.y + view->Size.y}, dark,
                                   clear, clear, dark);
 }
 
-// Bottom right, as small as the update buttons: the music on or off (when the disc has some).
+// Bottom right, as small as the update buttons: the movies behind, the music
+// on or off, and which.
 void Window::music_controls() {
-    if (music_.empty()) return;
+    if (tracks_.empty() && music_.empty()) return;
     const ImGuiStyle &style = ImGui::GetStyle();
-    const float width = ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize("Music").x;
+    const float box = ImGui::GetFrameHeight() + style.ItemInnerSpacing.x;
+    const bool movies = media_available() && !movies_.empty();
+    const float combo = (shuffle_ ? 230 : 160) * scale_;
+    const float width = (movies ? box + ImGui::CalcTextSize("Movies").x + style.ItemSpacing.x : 0.f) + box +
+                        ImGui::CalcTextSize("Music").x + (tracks_.size() > 1u ? style.ItemSpacing.x + combo : 0.f);
     ImGui::SameLine(ImGui::GetWindowWidth() - style.WindowPadding.x - width);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {3 * scale_, 0.f});
+    if (movies) {
+        if (ImGui::Checkbox("Movies##background", &movie_background_))
+            set_launcher_setting(where_, "MovieBackground", movie_background_ ? "true" : "false");
+        ImGui::SetItemTooltip("The game's movies behind this page, silent.");
+        ImGui::SameLine();
+    }
     if (ImGui::Checkbox("Music", &music_on_)) set_launcher_setting(where_, "Music", music_on_ ? "true" : "false");
+    if (tracks_.size() > 1u) {
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(combo);
+        const std::string shown = shuffle_ ? "Shuffle: " + tracks_[track_].title : tracks_[track_].title;
+        if (ImGui::BeginCombo("##track", shown.c_str(), ImGuiComboFlags_HeightLarge)) {
+            if (ImGui::Selectable("Shuffle", shuffle_) && !shuffle_ && !track_job_.valid()) {
+                shuffle_ = true;
+                music_on_ = true;
+                set_launcher_setting(where_, "Music", "true");
+                set_launcher_setting(where_, "MusicTrack", "shuffle");
+                play_track(random_track());
+            }
+            ImGui::Separator();
+            for (std::size_t i = 0u; i < tracks_.size(); ++i)
+                if (ImGui::Selectable(tracks_[i].title.c_str(), !shuffle_ && i == track_) && (shuffle_ || i != track_) &&
+                    !track_job_.valid()) {
+                    shuffle_ = false;
+                    music_on_ = true;
+                    set_launcher_setting(where_, "Music", "true");
+                    set_launcher_setting(where_, "MusicTrack", std::to_string(tracks_[i].number));
+                    play_track(i);
+                }
+            ImGui::EndCombo();
+        }
+        ImGui::SetItemTooltip("The music of this page: any of the game's tracks, or all of them shuffled.");
+    }
     ImGui::PopStyleVar();
 }
 
@@ -645,6 +835,124 @@ void Window::header() {
     ImGui::TextDisabled(CYBORGKITTY_VERSION);
     ImGui::TextDisabled("Rengoku II: The Stairway to H.E.A.V.E.N., native on your computer");
     if (icon != nullptr) ImGui::EndGroup();
+}
+
+void Window::play_movie(const MovieFile &movie) {
+    stop_movie();
+    if (!mixer_) mixer_ = std::make_unique<Mixer>();
+    const ArchiveEntry *entry = archive_ != nullptr ? archive_->find(movie.number) : nullptr;
+    if (entry == nullptr) {
+        message_ = "This movie is not in the game's archive.";
+        return;
+    }
+    movie_ = std::make_unique<Movie>(archive_->read(*entry), *mixer_);
+    if (!movie_->ok()) {
+        message_ = movie_->error();
+        movie_.reset();
+        return;
+    }
+    movie_title_ = movie.title;
+    movie_mouse_at_ = SDL_GetTicks64();
+    movie_texture_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, movie_->width(),
+                                       movie_->height());
+}
+
+void Window::stop_movie() {
+    movie_.reset();
+    if (movie_texture_ != nullptr) SDL_DestroyTexture(movie_texture_);
+    movie_texture_ = nullptr;
+    movie_pixels_.clear();
+}
+
+// The movies in the game's archive, by kind: a popup.
+void Window::movies_list() {
+    if (open_movies_) {
+        ImGui::OpenPopup("Movies");
+        open_movies_ = false;
+    }
+    const ImGuiViewport *view = ImGui::GetMainViewport();
+    ImGui::SetNextWindowSize({view->Size.x * 0.7f, view->Size.y * 0.8f});
+    ImGui::SetNextWindowPos({view->Pos.x + view->Size.x * 0.5f, view->Pos.y + view->Size.y * 0.5f}, ImGuiCond_Always,
+                            {0.5f, 0.5f});
+    if (!ImGui::BeginPopupModal("Movies", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) return;
+    const float footer = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
+    ImGui::BeginChild("list", {0, -footer}, ImGuiChildFlags_Borders);
+    const MovieFile *chosen = nullptr;
+    for (const MovieFolder &folder : movies_) {
+        ImGui::PushID(folder.title.c_str());
+        if (ImGui::CollapsingHeader(folder.title.c_str(), &folder == &movies_.front() ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
+            for (const MovieFile &movie : folder.movies) {
+                ImGui::PushID(movie.number);
+                if (ImGui::Selectable(movie.title.c_str())) chosen = &movie;
+                ImGui::PopID();
+                if (movie.note.empty()) ImGui::SetItemTooltip("Archive file %d", movie.number);
+                else ImGui::SetItemTooltip("%s\nArchive file %d", movie.note.c_str(), movie.number);
+            }
+        }
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+    if (ImGui::Button("Close") || ImGui::IsKeyPressed(ImGuiKey_Escape) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight))
+        ImGui::CloseCurrentPopup();
+    if (!media_available()) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("This build cannot play movies (no FFmpeg).");
+    }
+    if (chosen != nullptr) {
+        ImGui::CloseCurrentPopup();
+        play_movie(*chosen);
+    }
+    ImGui::EndPopup();
+}
+
+// A movie fills the window; its controls show while the mouse moves.
+void Window::movie_player() {
+    if (movie_->take_frame(movie_pixels_) && movie_texture_ != nullptr &&
+        movie_pixels_.size() >= static_cast<std::size_t>(movie_->width()) * movie_->height() * 4u)
+        SDL_UpdateTexture(movie_texture_, nullptr, movie_pixels_.data(), movie_->width() * 4);
+    const ImGuiViewport *view = ImGui::GetMainViewport();
+    ImDrawList *draw = ImGui::GetBackgroundDrawList();
+    draw->AddRectFilled(view->Pos, {view->Pos.x + view->Size.x, view->Pos.y + view->Size.y}, IM_COL32(0, 0, 0, 255));
+    if (movie_texture_ != nullptr && !movie_pixels_.empty() && movie_->height() > 0) {
+        const float aspect = static_cast<float>(movie_->width()) / static_cast<float>(movie_->height());
+        float width = view->Size.x, height = width / aspect;
+        if (height > view->Size.y) {
+            height = view->Size.y;
+            width = height * aspect;
+        }
+        const ImVec2 corner{view->Pos.x + (view->Size.x - width) * 0.5f, view->Pos.y + (view->Size.y - height) * 0.5f};
+        draw->AddImage(reinterpret_cast<ImTextureID>(movie_texture_), corner, {corner.x + width, corner.y + height});
+    }
+    ImGuiIO &io = ImGui::GetIO();
+    if (io.MouseDelta.x != 0.f || io.MouseDelta.y != 0.f) movie_mouse_at_ = SDL_GetTicks64();
+    if (ImGui::IsKeyPressed(ImGuiKey_Space) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown))
+        movie_->set_paused(!movie_->paused());
+    bool stop = ImGui::IsKeyPressed(ImGuiKey_Escape) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight) || movie_->finished();
+    if (movie_->paused() || SDL_GetTicks64() - movie_mouse_at_ < 2500u) {
+        ImGui::SetNextWindowPos({view->Pos.x + view->Size.x * 0.5f, view->Pos.y + view->Size.y - 20 * scale_},
+                                ImGuiCond_Always, {0.5f, 1.f});
+        ImGui::SetNextWindowBgAlpha(0.75f);
+        ImGui::Begin("movie", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                           ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove);
+        ImGui::TextUnformatted(movie_title_.c_str());
+        const double at = movie_->position(), total = movie_->duration();
+        const auto clock = [](double seconds) {
+            const int whole = static_cast<int>(std::max(0.0, seconds));
+            char text[16];
+            std::snprintf(text, sizeof text, "%d:%02d", whole / 60, whole % 60);
+            return std::string(text);
+        };
+        const std::string label = clock(at) + " / " + clock(total);
+        ImGui::ProgressBar(total > 0.0 ? static_cast<float>(std::min(1.0, at / total)) : 0.f, {360 * scale_, 0},
+                           label.c_str());
+        if (ImGui::Button(movie_->paused() ? "Play" : "Pause")) movie_->set_paused(!movie_->paused());
+        ImGui::SameLine();
+        if (ImGui::Button("Stop")) stop = true;
+        ImGui::SameLine();
+        ImGui::TextDisabled("Space: pause   Esc: back");
+        ImGui::End();
+    }
+    if (stop) stop_movie();
 }
 
 // The game's story to read: chapters on the left, the text on the right in a
@@ -851,6 +1159,10 @@ void Window::frame() {
     }
 
     media_frame();
+    if (movie_ != nullptr) {
+        movie_player();
+        return;
+    }
     if (history_open_) {
         history_page();
         return;
@@ -927,11 +1239,16 @@ void Window::frame() {
     } else {
         if (ImGui::Button("Play", button)) play_ = true;
         ImGui::SetItemDefaultFocus();
-        ImGui::SameLine();
-        if (ImGui::Button("History", button)) history_open_ = true;
+        if (!movies_.empty()) {
+            ImGui::SameLine();
+            if (ImGui::Button("Movies", button)) open_movies_ = true;
+            ImGui::SetItemTooltip("Every movie in the game: the story, the other languages and the trailers.");
+        }
+        if (ImGui::Button("History", {button.x, 0})) history_open_ = true;
         ImGui::SetItemTooltip("The story of Rengoku II: how it was made, its debt to Dante's Purgatory, and how it was received.");
         ImGui::TextDisabled("In the game, F1 opens the settings.");
     }
+    movies_list();
     if (need_ != Need::Nothing && ImGui::SmallButton("Read the game's story meanwhile")) history_open_ = true;
     if (!message_.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 0.75f, 0.4f, 1.f));
@@ -958,6 +1275,9 @@ int Window::run() {
     if (check_at_start_) check_for_updates();
     // Tests: CYBORGKITTY_SHOT_EBOOT_HELP opens the EBOOT steps.
     if (std::getenv("CYBORGKITTY_SHOT_EBOOT_HELP") != nullptr) open_eboot_help_ = true;
+    // CYBORGKITTY_MOVIE=<archive file>: plays that movie once the archive is read; CYBORGKITTY_SHOT_MOVIES opens the list.
+    const char *shot_movie = std::getenv("CYBORGKITTY_MOVIE");
+    if (std::getenv("CYBORGKITTY_SHOT_MOVIES") != nullptr) open_movies_ = true;
     // CYBORGKITTY_SHOT_HISTORY=<chapter>: the History page at that chapter (from 1).
     if (const char *chapter = std::getenv("CYBORGKITTY_SHOT_HISTORY")) {
         history_open_ = true;
@@ -978,6 +1298,12 @@ int Window::run() {
         ImGui_ImplSDLRenderer2_NewFrame();
         ImGui_ImplSDL2_NewFrame();
         ImGui::NewFrame();
+        if (shot_movie != nullptr && media_loaded_) {
+            for (const MovieFolder &folder : movies_)
+                for (const MovieFile &movie : folder.movies)
+                    if (movie.number == std::atoi(shot_movie)) play_movie(movie);
+            shot_movie = nullptr;
+        }
         frame();
         ImGui::Render();
         SDL_RenderClear(renderer_);
