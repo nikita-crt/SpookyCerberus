@@ -27,7 +27,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed \
             git cmake ninja clang vulkan-headers vulkan-icd-loader \
-            glslang sdl2-compat spirv-tools pkgconf
+            glslang sdl2-compat spirv-tools pkgconf ffmpeg
 
       - uses: actions/checkout@v4
 
