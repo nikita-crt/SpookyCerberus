@@ -247,6 +247,12 @@ DecodedInstruction decode_allegrex(std::uint32_t word) {
         } else if (operation == 4u) {
             d.kind = OpcodeKind::Vhdp;
             d.mnemonic = "vhdp";
+        } else if (operation == 5u) {
+            d.kind = OpcodeKind::Vcrs;  // half a cross product (vcrs.t)
+            d.mnemonic = "vcrs";
+        } else if (operation == 6u) {
+            d.kind = OpcodeKind::Vdet;  // 2x2 determinant (vdet.p)
+            d.mnemonic = "vdet";
         } else {
             d.kind = OpcodeKind::Vfpu;
             d.mnemonic = "vfpu1";
@@ -305,6 +311,11 @@ DecodedInstruction decode_allegrex(std::uint32_t word) {
         if (group == 3u) {
             d.kind = OpcodeKind::Vcst;
             d.mnemonic = "vcst";
+        } else if (group == 1u && operation <= 3u) {
+            // The VFPU's random number generator: seed, integer, [1, 2), [2, 4).
+            static constexpr const char *names[4]{"vrnds", "vrndi", "vrndf1", "vrndf2"};
+            d.kind = OpcodeKind::Vrnd;
+            d.mnemonic = names[operation];
         } else if (group == 1u && operation == 18u) {
             d.kind = OpcodeKind::Vf2h;
             d.mnemonic = "vf2h";

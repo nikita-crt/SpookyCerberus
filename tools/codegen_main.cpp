@@ -755,6 +755,25 @@ std::string emit_regular(const psprecomp::DecodedInstruction &d, std::uint32_t p
             << "      ctx.write_vfpu_vector_with_destination_prefix(vfpu_d, " << destination << "u, " << length << "u); }\n";
         break;
     }
+    case psprecomp::OpcodeKind::Vrnd: {
+        const std::uint32_t size_code = ((d.word >> 7u) & 1u) | (((d.word >> 15u) & 1u) << 1u);
+        const std::uint32_t length = size_code + 1u;
+        const std::uint32_t mode = (d.word >> 16u) & 3u;
+        if (mode == 0u) {
+            out << "    ctx.execute_vfpu_vrnds(" << ((d.word >> 8u) & 0x7Fu) << "u);\n";
+        } else {
+            out << "    ctx.execute_vfpu_vrnd(" << (d.word & 0x7Fu) << "u, " << length << "u, " << mode << "u);\n";
+        }
+        break;
+    }
+    case psprecomp::OpcodeKind::Vcrs:
+        out << "    ctx.execute_vfpu_vcrs(" << (d.word & 0x7Fu) << "u, " << ((d.word >> 8u) & 0x7Fu) << "u, "
+            << ((d.word >> 16u) & 0x7Fu) << "u);\n";
+        break;
+    case psprecomp::OpcodeKind::Vdet:
+        out << "    ctx.execute_vfpu_vdet(" << (d.word & 0x7Fu) << "u, " << ((d.word >> 8u) & 0x7Fu) << "u, "
+            << ((d.word >> 16u) & 0x7Fu) << "u);\n";
+        break;
     case psprecomp::OpcodeKind::Vcst: {
         static constexpr std::uint32_t constant_bits[32] = {
             0x00000000u, 0x7F7FFFFFu, 0x3FB504F3u, 0x3F3504F3u,

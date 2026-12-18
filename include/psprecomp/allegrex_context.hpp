@@ -62,6 +62,10 @@ struct alignas(16) AllegrexContext {
         0x3F800001u, 0x3F800002u, 0x3F800004u, 0x3F800008u,
         0x3F800000u, 0x3F800000u, 0x3F800000u, 0x3F800000u};
     std::array<std::uint32_t, 16> vfpu_ctrl = kVfpuCtrlReset;
+    // State of the VFPU random number generator (vrnds seeds it, vrndi/vrndf1/vrndf2
+    // read it). Our own xorshift, not the hardware's sequence: games only use it for
+    // variety (particles), and it stays deterministic, so input replays still match.
+    std::uint32_t vfpu_random_state = 0x7772CEABu;
 
     // mtvc: the bits of each control register a program can change, and the bits
     // that always read as one (PPSSPP GetVFPUCtrlMask / GetVFPUCtrlSetBits).
@@ -1511,6 +1515,56 @@ struct alignas(16) AllegrexContext {
             }
         }
         eat_vfpu_prefixes();
+    }
+
+    // vrnds: seed the generator from a scalar register (its raw bits).
+    void execute_vfpu_vrnds(std::uint32_t source_scalar_register) noexcept {
+        const std::uint32_t seed = std::bit_cast<std::uint32_t>(vfpu[vfpu_scalar_index(source_scalar_register & 0x7Fu)]);
+        vfpu_random_state = seed != 0u ? seed : 0x7772CEABu;  // xorshift must never hold 0
+        eat_vfpu_prefixes();
+    }
+
+    [[nodiscard]] std::uint32_t next_vfpu_random() noexcept {
+        std::uint32_t x = vfpu_random_state;
+        x ^= x << 13u;
+        x ^= x >> 17u;
+        x ^= x << 5u;
+        vfpu_random_state = x;
+        return x;
+    }
+
+    // vrndi / vrndf1 / vrndf2 (mode 1-3): fill a vector with random numbers.
+    // vrndf1 gives floats in [1, 2), vrndf2 in [2, 4): a fixed exponent with random
+    // mantissa bits.
+    void execute_vfpu_vrnd(std::uint32_t destination, std::uint32_t length, std::uint32_t mode) noexcept {
+        float value[4]{};
+        for (std::uint32_t i = 0; i < length && i < 4u; ++i) {
+            const std::uint32_t r = next_vfpu_random();
+            const std::uint32_t bits = mode == 1u ? r
+                                     : mode == 2u ? (0x3F800000u | (r & 0x007FFFFFu))
+                                                  : (0x40000000u | (r & 0x007FFFFFu));
+            value[i] = std::bit_cast<float>(bits);
+        }
+        write_vfpu_vector_with_destination_prefix(value, destination, length);
+    }
+
+    // vcrs.t: half a cross product, d = (s.y*t.z, s.z*t.x, s.x*t.y). Games pair it
+    // with a second vcrs (operands swapped) and a vsub to get the full cross product.
+    void execute_vfpu_vcrs(std::uint32_t destination, std::uint32_t source, std::uint32_t target) noexcept {
+        float s[4]{}, t[4]{};
+        read_vfpu_vector(s, source, 3u);
+        read_vfpu_vector(t, target, 3u);
+        const float d[4]{s[1] * t[2], s[2] * t[0], s[0] * t[1], 0.0f};
+        write_vfpu_vector_with_destination_prefix(d, destination, 3u);
+    }
+
+    // vdet.p: the 2x2 determinant s.x*t.y - s.y*t.x, into one scalar.
+    void execute_vfpu_vdet(std::uint32_t destination_scalar, std::uint32_t source, std::uint32_t target) noexcept {
+        float s[4]{}, t[4]{};
+        read_vfpu_vector(s, source, 2u);
+        read_vfpu_vector(t, target, 2u);
+        const float d[1]{s[0] * t[1] - s[1] * t[0]};
+        write_vfpu_vector_with_destination_prefix(d, destination_scalar, 1u);
     }
 
     PSPRECOMP_CONTEXT_FORCEINLINE void eat_vfpu_prefixes() noexcept {

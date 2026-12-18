@@ -846,6 +846,36 @@ static std::vector<std::uint8_t> make_relocation_test_prx() {
 }
 
 // VFPU control registers: hardware reset values, and what mtvc may change.
+// Rengoku II's vrnds / vrndf1 / vcrs.t encodings: decoded, deterministic, in range.
+static void test_vfpu_random_and_cross() {
+    require(psprecomp::decode_allegrex(0xD0200000u).kind == psprecomp::OpcodeKind::Vrnd, "VRNDS classification failed");
+    const auto vrndf1 = psprecomp::decode_allegrex(0xD0228080u);
+    require(vrndf1.kind == psprecomp::OpcodeKind::Vrnd && vrndf1.mnemonic == "vrndf1", "VRNDF1.Q classification failed");
+    const auto vcrs = psprecomp::decode_allegrex(0x66818102u);
+    require(vcrs.kind == psprecomp::OpcodeKind::Vcrs && vcrs.mnemonic == "vcrs", "VCRS.T classification failed");
+
+    psprecomp::AllegrexContext a{}, b{};
+    a.vfpu[0] = b.vfpu[0] = std::bit_cast<float>(12345u);
+    a.execute_vfpu_vrnds(0u);
+    b.execute_vfpu_vrnds(0u);
+    a.execute_vfpu_vrnd(0u, 4u, 2u);
+    b.execute_vfpu_vrnd(0u, 4u, 2u);
+    for (int i = 0; i < 4; ++i) {
+        require(a.vfpu[i] >= 1.0f && a.vfpu[i] < 2.0f, "VRNDF1 out of [1, 2)");
+        require(a.vfpu[i] == b.vfpu[i], "VRNDF1 is not deterministic for one seed");
+    }
+
+    // C000.t = (1, 2, 3), C010.t = (4, 5, 6): half cross = (2*6, 3*4, 1*5).
+    psprecomp::AllegrexContext c{};
+    const float s[3]{1.0f, 2.0f, 3.0f}, t[3]{4.0f, 5.0f, 6.0f};
+    c.write_vfpu_vector_with_destination_prefix(s, 0u, 3u);
+    c.write_vfpu_vector_with_destination_prefix(t, 1u, 3u);
+    c.execute_vfpu_vcrs(2u, 0u, 1u);
+    float d[3]{};
+    c.read_vfpu_vector(d, 2u, 3u);
+    require(d[0] == 12.0f && d[1] == 12.0f && d[2] == 5.0f, "VCRS.T result wrong");
+}
+
 static void test_vfpu_control_registers() {
     psprecomp::AllegrexContext ctx{};
     require(ctx.vfpu_ctrl[0] == 0xE4u && ctx.vfpu_ctrl[1] == 0xE4u && ctx.vfpu_ctrl[2] == 0u,
@@ -865,6 +895,7 @@ static void test_vfpu_control_registers() {
 int main() {
     try {
         test_vfpu_control_registers();
+        test_vfpu_random_and_cross();
         test_import_return_context_guard();
         test_chained_call_context_guard();
         test_nested_direct_chain_context_guard();
