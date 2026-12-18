@@ -376,6 +376,20 @@ private:
     int text_language_{};
     char text_filter_[64]{};
     std::pair<int, int> text_line_{-1, -1};  // book, line
+    // The Unused room: what the US disc carries but never shows.
+    void unused_page();
+    bool unused_open_{}, unused_read_{};
+    struct SharedProgram {
+        int number{};
+        std::string title, id, version, region;
+        std::uint32_t size{};
+    };
+    std::vector<SharedProgram> unused_programs_;
+    std::vector<std::pair<int, int>> unused_gaps_;  // empty index entries, as first-last ranges
+    std::size_t unused_empty_{};
+    std::optional<Image> unused_logo_;
+    SDL_Texture *unused_logo_texture_{};
+    std::string unused_japanese_;
     // The History page (history.hpp): the game's story, in chapters.
     void history_page();
     void history_paragraph(const char *text, float width);
@@ -1380,12 +1394,13 @@ void Window::museum_page() {
         {"Text", "Every line of text in five languages: the dialogue, the tutorial, the parts, the manual and the story's scripts.", &texts_open_, disc},
         {"Textures", "Every picture: menus, screens, fonts, the levels' and the models' textures. Save them as PNG.", &textures_open_, disc},
         {"Movies", "Every movie in the game: the story, the other languages and the trailers.", &open_movies_, !movies_.empty()},
+        {"Unused", "What the disc carries but never shows: Europe's game-sharing program and logo, stand-ins, a line of Japanese, empty numbers.", &unused_open_, disc},
         {"Your collection", "Your own scans or photos of the box, the manual and the UMD, kept here.", &scans_open_, true},
     };
     const float pad = ImGui::GetStyle().ItemSpacing.x;
     const float width = ImGui::GetContentRegionAvail().x;
     const int columns = width > 900 * scale_ ? 3 : 2;
-    const float card_w = (width - pad * static_cast<float>(columns - 1)) / static_cast<float>(columns), card_h = 96 * scale_;
+    const float card_w = (width - pad * static_cast<float>(columns - 1)) / static_cast<float>(columns), card_h = 108 * scale_;
     int column = 0;
     for (const Room &room : rooms) {
         if (!room.shown) continue;
@@ -2150,6 +2165,156 @@ void Window::text_page() {
     ImGui::End();
 }
 
+// ---- The Unused room: what the US disc carries but never shows
+
+namespace {
+
+// A PARAM.SFO's text values (TITLE, DISC_ID...).
+std::map<std::string, std::string> sfo_values(const std::uint8_t *d, std::size_t size) {
+    std::map<std::string, std::string> out;
+    if (size < 20u || std::memcmp(d, "\0PSF", 4) != 0) return out;
+    const auto u16 = [&](std::size_t at) { return static_cast<std::uint32_t>(d[at] | (d[at + 1] << 8u)); };
+    const auto u32 = [&](std::size_t at) { return u16(at) | (u16(at + 2) << 16u); };
+    const std::uint32_t keys = u32(8), values = u32(12), count = u32(16);
+    for (std::uint32_t i = 0; i < count && 20u + 16u * i + 16u <= size; ++i) {
+        const std::size_t row = 20u + 16u * i;
+        const std::size_t key = keys + u16(row), value = values + u32(row + 12);
+        if (key >= size || value >= size || u16(row + 2) != 0x0204u) continue;  // text values only
+        const std::size_t length = std::min<std::size_t>(u32(row + 4), size - value);
+        out[reinterpret_cast<const char *>(d + key)] = std::string(reinterpret_cast<const char *>(d + value), strnlen(reinterpret_cast<const char *>(d + value), length));
+    }
+    return out;
+}
+
+}  // namespace
+
+void Window::unused_page() {
+    if (!unused_read_ && archive_ != nullptr) {
+        unused_read_ = true;
+        int gap_start = -1;
+        for (const ArchiveEntry &entry : archive_->entries()) {
+            if (entry.size == 0u) {
+                ++unused_empty_;
+                if (gap_start < 0) gap_start = entry.number;
+                continue;
+            }
+            if (gap_start >= 0) unused_gaps_.emplace_back(gap_start, entry.number - 1), gap_start = -1;
+            if (entry.magic == std::array<char, 4>{'\0', 'P', 'B', 'P'}) {
+                const std::vector<std::uint8_t> head = archive_->read(entry, 0u, std::min<std::uint32_t>(entry.size, 0x400u));
+                if (head.size() < 0x28u) continue;
+                const std::uint32_t from = head[8] | (head[9] << 8u) | (head[10] << 16u), to = head[12] | (head[13] << 8u) | (head[14] << 16u);
+                if (from >= to || to > head.size()) continue;
+                const auto values = sfo_values(head.data() + from, to - from);
+                const auto value = [&](const char *key) { const auto it = values.find(key); return it != values.end() ? it->second : std::string(); };
+                const std::string id = value("DISC_ID");
+                unused_programs_.push_back({entry.number, value("TITLE"), id, value("DISC_VERSION"),
+                                            id.rfind("ULUS", 0) == 0 ? "North America" : id.rfind("ULES", 0) == 0 ? "Europe" : "?", entry.size});
+            }
+        }
+        if (gap_start >= 0) unused_gaps_.emplace_back(gap_start, archive_->entries().back().number);
+        // The European title logo (tlogo_eu), in a file of its own.
+        if (const ArchiveEntry *logo = archive_->find(12)) {
+            const std::vector<std::uint8_t> bytes = archive_->read(*logo);
+            const std::string_view all(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+            if (const std::size_t at = all.find("MIG.00.1PSP"); at != std::string_view::npos)
+                unused_logo_ = decode_gim(bytes.data() + at, bytes.size() - at);
+        }
+        // A line of Japanese left in the English manual's text, in the font's codes.
+        if (const ArchiveEntry *manual = archive_->find(28)) {
+            const std::vector<std::uint8_t> bytes = archive_->read(*manual);
+            if (bytes.size() > 16u) {
+                const std::uint32_t at = bytes[8] | (bytes[9] << 8u) | (bytes[10] << 16u);
+                if (at + 0x1Au < bytes.size()) {
+                    const std::size_t length = bytes[at + 0x18] | (bytes[at + 0x19] << 8u);
+                    char code[8];
+                    for (std::size_t i = 0; i < length && at + 0x1Au + 2 * i + 1 < bytes.size(); ++i) {
+                        const unsigned c = bytes[at + 0x1A + 2 * i] | (bytes[at + 0x1B + 2 * i] << 8u);
+                        if (c == 0u) break;
+                        std::snprintf(code, sizeof code, "%04X ", c);
+                        unused_japanese_ += code;
+                    }
+                }
+            }
+        }
+    }
+    const ImGuiViewport *view = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(view->Pos);
+    ImGui::SetNextWindowSize(view->Size);
+    ImGui::Begin("Unused", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    if (ImGui::Button("Back") || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ImGui::IsAnyItemActive())) {
+        unused_open_ = false;
+        if (unused_logo_texture_ != nullptr) SDL_DestroyTexture(unused_logo_texture_);
+        unused_logo_texture_ = nullptr;
+        ImGui::End();
+        return;
+    }
+    ImGui::SameLine();
+    if (step_font != nullptr) ImGui::PushFont(step_font);
+    ImGui::TextUnformatted("Unused");
+    if (step_font != nullptr) ImGui::PopFont();
+    ImGui::TextDisabled("What the North American disc carries but never shows.");
+    ImGui::BeginChild("rooms");
+    const float width = ImGui::GetContentRegionAvail().x;
+    ImGui::PushTextWrapPos(width - 8 * scale_);
+    const auto heading = [&](const char *title) {
+        ImGui::Spacing();
+        if (step_font != nullptr) ImGui::PushFont(step_font);
+        ImGui::TextColored({1.f, 0.55f, 0.45f, 1.f}, "%s", title);
+        if (step_font != nullptr) ImGui::PopFont();
+    };
+
+    heading("Europe's pieces, on an American disc");
+    ImGui::TextWrapped("Rengoku II lets a friend without the game play along: the PSP sends a small program to theirs "
+                       "(Game Sharing). The disc holds two of those programs: the American one and the European "
+                       "release's, which an American disc has no reason to send. Both releases were evidently built "
+                       "together.");
+    for (const SharedProgram &program : unused_programs_)
+        ImGui::BulletText("%s %s, version %s (%s): %.1f MB, archive file %d%s", program.title.c_str(), program.id.c_str(),
+                          program.version.c_str(), program.region.c_str(), program.size / 1048576.0, program.number,
+                          program.region == "Europe" ? "  - Europe's" : "");
+    if (unused_logo_) {
+        ImGui::TextWrapped("The European release's title logo (tlogo_eu) is here too, next to the American one (tlogo_us):");
+        if (unused_logo_texture_ == nullptr) unused_logo_texture_ = texture_of(*unused_logo_);
+        if (unused_logo_texture_ != nullptr) {
+            const float w = std::min(width * 0.6f, static_cast<float>(unused_logo_->width) * scale_);
+            const float h = w * static_cast<float>(unused_logo_->height) / static_cast<float>(unused_logo_->width);
+            const ImVec2 corner = ImGui::GetCursorScreenPos();
+            checkerboard(ImGui::GetWindowDrawList(), corner, {corner.x + w, corner.y + h}, 8 * scale_);
+            ImGui::Image(reinterpret_cast<ImTextureID>(unused_logo_texture_), {w, h});
+        }
+    }
+
+    heading("Stand-ins");
+    ImGui::TextWrapped("Placeholders the developers left: two empty models in the items' package, and the texture "
+                       "every robot part names, dmy.bmp, which is not on the disc: the game paints the parts while it runs.");
+    if (ImGui::Button("See dummy_00 in Models")) models_open_ = true, shot_model_ = "dummy_00";
+    ImGui::SameLine();
+    if (ImGui::Button("See a robot part")) models_open_ = true, shot_model_ = "ch00_00B";
+
+    if (!unused_japanese_.empty()) {
+        heading("A line of Japanese");
+        ImGui::TextWrapped("The first line of the English manual's text table is still Japanese, written in the codes of "
+                           "the Japanese font, which the American game does not load. As stored:");
+        ImGui::TextDisabled("%s", unused_japanese_.c_str());
+    }
+
+    heading("Empty numbers");
+    ImGui::TextWrapped("The archive's index has %zu numbers but only %zu files: %zu numbers are reserved and empty, in "
+                       "%zu runs. They show how the developers laid out the files (movies, music, scenes, models) "
+                       "and left room for more.",
+                       archive_ != nullptr ? archive_->entries().size() : 0u,
+                       archive_ != nullptr ? archive_->entries().size() - unused_empty_ : 0u, unused_empty_, unused_gaps_.size());
+    std::string runs;
+    for (std::size_t i = 0; i < unused_gaps_.size() && i < 40u; ++i)
+        runs += (i != 0u ? ", " : "") + std::to_string(unused_gaps_[i].first) +
+                (unused_gaps_[i].second != unused_gaps_[i].first ? "-" + std::to_string(unused_gaps_[i].second) : "");
+    if (unused_gaps_.size() > 40u) runs += ", ...";
+    ImGui::TextDisabled("%s", runs.c_str());
+    ImGui::PopTextWrapPos();
+    ImGui::EndChild();
+    ImGui::End();
+}
+
 // ---- Your collection (collection.hpp)
 
 void Window::drop_collection_textures() {
@@ -2545,6 +2710,10 @@ void Window::frame() {
         model_viewer();
         return;
     }
+    if (unused_open_ && !models_open_) {
+        unused_page();
+        return;
+    }
     if (texts_open_) {
         text_page();
         return;
@@ -2681,6 +2850,7 @@ int Window::run() {
     // CYBORGKITTY_SHOT_MUSEUM: the museum; CYBORGKITTY_SHOT_MODELS=<model name>: that model or level in the viewer.
     if (std::getenv("CYBORGKITTY_SHOT_MUSEUM") != nullptr) museum_open_ = true;
     if (std::getenv("CYBORGKITTY_SHOT_SOUNDS") != nullptr) sounds_open_ = true;
+    if (std::getenv("CYBORGKITTY_SHOT_UNUSED") != nullptr) unused_open_ = true;
     // CYBORGKITTY_SHOT_TEXT=<search>: the Text room, searching, on the first line found.
     if (const char *search = std::getenv("CYBORGKITTY_SHOT_TEXT")) {
         texts_open_ = true;

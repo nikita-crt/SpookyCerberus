@@ -100,6 +100,79 @@ then frames, each behind an 8-byte header that starts `0F D0` and whose bytes 2-
 | 84 | a trailer: "Hudson presents" ... "Game development by Neverland Company" |
 | 85 | the full staff credits on black |
 
+## Packed files (the game's LZ)
+
+Most models are packed: inside the scenes (`MSCR`) and in file 25 (the robots' parts, one after another). The game's
+own routine is at `0x0887BA24`; `launcher/lz.cpp` does the same.
+
+    0x34, u32 unpacked size, control byte, stream...
+
+- A byte below `0x80` is itself.
+- Any other asks the control byte for a bit, lowest first. When its eight bits are spent the next control byte is
+  read **at once**, wherever the stream is (so control bytes turn up in the middle of a copy's bytes).
+  - bit 0: the byte itself.
+  - bit 1: a copy from what was unpacked before; a second bit says which kind:
+    - 0, short: one more byte `b2`. From `((byte - 256) << 4 | b2 >> 4)` back (up to 2048 bytes), `(b2 & 15) + 3` bytes.
+    - 1, long: two more bytes `b2 b3`. From `((byte - 256) << 8 | b2)` back (up to 32768), `b3 + 4` bytes.
+
+All 1226 packed models in the archive unpack whole with this.
+
+## Models (GMO)
+
+Sony's GMO ("OMG.00.1PSP"), `launcher/gmo.cpp`. 1716 in the archive: 1498 in the scenes, 186 robot parts, the
+bosses (`BossH01_ALL`... `BossT10_ALL`, files 3136-3154, loose, with their animations), items (`PACK`).
+
+After the 16-byte header come blocks: u16 kind, u16 header size, u32 size; a named block has its name at +0x10.
+File (0x02) > model (0x03) > bones (0x04), parts (0x05: meshes 0x06, vertex arrays 0x07), materials (0x08, layers
+0x09), textures (0x0A), motions (0x0B, curves 0x0C). Kinds from 0x8000 are commands; they name blocks as
+`kind << 16 | 0x1000 | index` (vertex arrays: their index in the part).
+
+| Command | Where | Arguments |
+|---|---|---|
+| 8015 | model | how vertices are packed: flags 0x180 position (centre xyz, size xyz), flags 3 uv (offset, scale) |
+| 8041 / 8048 / 804B / 804C | bone | parent; move; turn (quaternion x y z w); scale |
+| 8044 / 8045 | bone | the bones it blends; their offset (inverse bind) matrices, 4x4 floats |
+| 804E | bone | the part it draws |
+| 8061 / 8062 | mesh | material; which of the drawing bone's blend bones the weights are for |
+| 8066 | mesh | draw: arrays, primitive (3 triangles, 4 strip; +0x100 no indices, a first vertex instead), count, how many, indices |
+| 8091 | layer | texture |
+| 8012 / 8013 | texture | file name; the GIM's size (u32) and the GIM |
+| 80B1 / 80B3 | motion | first and last frame; animate: bone, channel (0x48 move, 0x4B turn, 0x4C scale), 0, curve |
+
+Vertex arrays: u32 GE vertex format (its top byte is the vertex size), u32 count, u32 morphs, u32, then the vertices
+in the GE's order (weights, uv, colour, normal, position, each aligned to its own size). Curves: u32 kind (0 one
+value, 1 linear, 4 spherical), u32 values per key, u32 keys, u32; the keys at +0x2C: frame, values.
+
+Textures: the bosses and items carry theirs; the levels name theirs (`map_wall02.tm2`) and find them in their scene's
+picture list (`.TDL`: u32 count, u32 size, then 24 bytes each, name[16], size, where from the list). The robot parts
+name `dmy.bmp`, which is not on the disc: the game paints them while it runs. A level's model (`R2_F1_map01`) is
+followed in its scene by its shadow (`sR2_F1_map01`), laid over it.
+
+## Text
+
+UTF-16 tables, `launcher/texts.cpp`: u32 0, u32 count, where each record starts; a record: u32 1, u32 groups, where
+each group starts; a group: u32 kind (2 text), u32 count, where each string starts; a string: u16 length, UTF-16.
+Each table comes twice: English only, and in five languages (English, French, German, Italian, Spanish) as five
+groups or ten strings (each with a second, mostly "OK"). Files: 0 language choice, 9/10 system, 17/18 tutorial,
+22/23 dialogue, 26/29 robot parts, 27/30 weapons and terms, 28/31 manual, 66/67 network, 1089/1090 story scripts
+(`#start 2F`, `#bgm 21`...).
+
+Characters of the game's own font: `Ś`/`Ě` circle, `ľ` cross, `š` triangle, `ş` square, `ŧ` the arrow between
+buttons, `ģ` …, `ą`/`Ā` bullets, `ɺ` ™, `ɻ ɼ` « », `0x84` „, `0x9C` œ. The first line of file 28 is Japanese, in the
+Japanese font's codes.
+
+## Sounds
+
+File 16: 119 sound effects, VAG (Sony's ADPCM) one after another, each with its "VAGp" header (big-endian data size
+at +0x0C, rate at +0x10, file name at +0x20, cut to 16 characters: `001_decision.wav`). The music: the 44 RIFF files
+(ATRAC3plus).
+
+## Game Sharing
+
+Files 68 and 69 are PBP files, the programs a PSP sends to a friend's (Game Sharing): ULUS10127 v1.02 and the
+European release's, ULES00437 v1.00. File 12 is the European title logo (`tlogo_eu`), file 11 the American one.
+2935 of the index's 3155 numbers are empty.
+
 ## The DLC
 
 A save folder, `PSP/SAVEDATA/ULUS10127_DATA0000` (with the underscore: the game opens `ms0:/PSP/SAVEDATA/ULUS10127%s`), with

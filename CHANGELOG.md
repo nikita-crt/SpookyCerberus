@@ -10,16 +10,20 @@ From 0.80.2 down, the entries are Ocean Crab's, the project Cyborg Kitty is fork
 - **Music**: the launcher plays the game's title theme, or any of its 44 tracks, or all of them shuffled.
 - **Textures**: every picture in the game (672: the gallery's art, the logos and menus, each floor's textures, the androids'
   skins, fonts and effects), in a gallery to browse or search, each one or all of them saved as PNG.
-- **Museum**: the launcher's main page has a Museum button, with History, Models, Sounds, Textures, Movies and Your collection as rooms.
+- **Museum**: the launcher's main page has a Museum button, with History, Models, Sounds, Text, Textures, Movies, Unused and Your collection as rooms.
 - **Models**: every 3D model in the game (376: the robots' parts, the bosses with their animations, the items, the levels'
   pieces) and every level (the tower's floors, boss rooms and arenas, with their shadows), turned with the mouse, with
   textures, light, wireframe, and exported for Blender (.glb, with bones and animations). The game's own compression is
   unpacked to reach the ones inside its scenes.
 - **Sounds**: a sound test with the game's 44 pieces of music and its 119 sound effects, to hear one by one or the list
   through, and save (the effects as WAV).
+- **Text**: every line of the game's text (about 2,500, each in English, French, German, Italian and Spanish: dialogue,
+  tutorial, parts, the manual, the story's scripts), with the PSP's buttons drawn as the game shows them; saved as text.
+- **Unused**: what the disc carries but never shows: the European release's Game Sharing program and title logo,
+  stand-ins, a line of Japanese, the archive's empty numbers.
 - **Your collection**: your own scans or photos of the box, the manual and the UMD, kept in the launcher's data folder.
 - `CyborgKitty --extract <folder>`: the pictures as PNG, the music and the movies.
-- `docs/formats/rengoku2.md`: the game's archive (`DATA000.BIN`, "MCD3"), its pictures (GIM), its movies and its DLC folder.
+- `docs/formats/rengoku2.md`: the game's archive (`DATA000.BIN`, "MCD3"), its pictures (GIM), its movies, its packing, models, text, sounds and its DLC folder.
 
 ## 0.0.1 (Cyborg Kitty)
 
