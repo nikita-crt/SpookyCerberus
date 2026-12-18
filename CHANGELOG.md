@@ -2,6 +2,21 @@
 
 From 0.80.2 down, the entries are Ocean Crab's, the project Cyborg Kitty is forked from.
 
+## 0.1.5 (Cyborg Kitty)
+
+### Added
+- **Keyboard controls made for Rengoku II**, and for laptops without a mouse: WASD moves, the arrows are the D-pad,
+  K/Backspace = ×, L/Enter = ○, J = □, I = △, Q/E = L/R, Esc = START, Tab = SELECT, Left Alt walks. Turbo moved to `
+  (backquote). Tapping the trackpad no longer presses buttons.
+
+### Fixed
+- **Blue hexagons over the whole screen** in the levels. The game paints its hexagon "scanner" pattern over everything
+  but only where it marked the pixels first (the PSP's stencil); that mark was ignored, so it covered every frame.
+- **Ghost copies of the robot** at the sides of the screen and faint vertical stripes: the glow effect copies the screen
+  in 32-pixel strips, and they were read from the wrong place. The lights' glow is soft now, as on the PSP.
+- **The music played too fast** (and choppy): the game asks for longer pieces of sound than it first reserves, and only
+  the first part of each was played.
+
 ## 0.0.3 (Cyborg Kitty)
 
 ### Added
