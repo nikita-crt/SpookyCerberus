@@ -990,12 +990,24 @@ void register_other_stubs(psprecomp::Runtime &rt) {
     rt.register_hle("sceCtrl", 0x1F803938u,  // sceCtrlReadBufferPositive
         [write_pad](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) { write_pad(rt, ctx); });
 
+    // Where a PSP path lives on this computer: ms0: (the Memory Stick) is the
+    // stick's folder, like the save dialog uses (spongebob_savedata.cpp); the rest
+    // is the game's disc folder. Rengoku II looks for its saves and its DLC on ms0:
+    // with plain file calls, so both must see the same folder.
+    const auto host_path = [](const psprecomp::Runtime &rt, const std::string &path) -> std::filesystem::path {
+        const bool stick = path.size() >= 4u && (path[0] | 0x20) == 'm' && (path[1] | 0x20) == 's' && path[2] == '0' &&
+                           path[3] == ':';
+        if (!stick || memory_stick_root().empty()) return rt.translate_path(path);
+        std::filesystem::path relative = rt.translate_path(path).lexically_relative(rt.game_root());
+        return memory_stick_root() / relative;  // translate_path already refused ".."
+    };
+
     // sceIoGetstat: the boot polls this 444k times while the asset loader waits
     // for files. The generic stub returned 0 with an uninitialised SceIoStat, so
     // the guest read garbage and re-polled forever. Fill a real SceIoStat and
     // return ENOENT for files that are not present on the host.
     rt.register_hle("IoFileMgrForUser", 0xACE946E8u,
-        [](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
+        [host_path](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
             static std::size_t traced = 0u;
             const std::string path = rt.memory().read_c_string(ctx.gpr[4]);
             const std::filesystem::path stand_in = cut_level_file(rt, path);
@@ -1011,7 +1023,7 @@ void register_other_stubs(psprecomp::Runtime &rt) {
             }
             try {
                 std::error_code error;
-                const std::filesystem::path native = stand_in.empty() ? rt.translate_path(path) : stand_in;
+                const std::filesystem::path native = stand_in.empty() ? host_path(rt, path) : stand_in;
                 const bool directory = std::filesystem::is_directory(native, error);
                 const bool regular = std::filesystem::is_regular_file(native, error);
                 if (!directory && !regular) {
@@ -1034,7 +1046,7 @@ void register_other_stubs(psprecomp::Runtime &rt) {
 
     // sceIoOpen: open a host file for the guest and hand back a real fd.
     rt.register_hle("IoFileMgrForUser", 0x109F50BCu,
-        [](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
+        [host_path](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
             const std::string path = rt.memory().read_c_string(ctx.gpr[4]);
             const std::uint32_t flags = ctx.gpr[5];
             const std::filesystem::path stand_in = cut_level_file(rt, path);
@@ -1047,7 +1059,7 @@ void register_other_stubs(psprecomp::Runtime &rt) {
 
             try {
                 static std::size_t traced = 0u;
-                const std::filesystem::path native = stand_in.empty() ? rt.translate_path(path) : stand_in;
+                const std::filesystem::path native = stand_in.empty() ? host_path(rt, path) : stand_in;
                 std::fstream stream(native, mode);
                 const bool ok = static_cast<bool>(stream);
                 if (traced < 30u || !ok) {

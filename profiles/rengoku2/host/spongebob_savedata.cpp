@@ -184,17 +184,21 @@ std::uint32_t load(GuestMemory &memory, std::uint32_t parameters) {
     const std::uint32_t buffer = memory.load32(parameters + kDataBuf);
     const std::uint32_t capacity = memory.load32(parameters + kDataBufSize);
     if (!location || location->file.empty() || !memory.contains(buffer, capacity)) return kLoadParam;
-    // The game always loads into a buffer of exactly the size it saves, and takes
-    // a truncated file at face value (SpongeBob spawns dead): reject it here.
+    // As on the PSP, a save smaller than the buffer loads and dataSize says how much
+    // came in (Rengoku II reads its 44,960-byte save into a 64 KiB buffer). An empty
+    // file, or one too big for the buffer, is damaged: the backup is tried instead.
+    const auto usable = [capacity](const std::optional<std::vector<std::uint8_t>> &data) {
+        return data.has_value() && !data->empty() && data->size() <= capacity;
+    };
     auto bytes = read_file(location->file);
     const bool found = bytes.has_value();
-    if (!bytes || bytes->size() != capacity) {
+    if (!usable(bytes)) {
         bytes = read_file(backup_of(location->file));
-        if (!bytes || bytes->size() != capacity) return found ? kLoadDataBroken : kLoadNoData;
+        if (!usable(bytes)) return found ? kLoadDataBroken : kLoadNoData;
         std::cerr << "[savedata] " << location->file.string() << " is missing or damaged: using the backup\n";
     }
     memory.copy_in(buffer, *bytes);
-    memory.store32(parameters + kDataSize, capacity);
+    memory.store32(parameters + kDataSize, static_cast<std::uint32_t>(bytes->size()));
     return 0u;
 }
 
@@ -237,17 +241,18 @@ std::uint32_t sizes(GuestMemory &memory, std::uint32_t parameters) {
 }
 
 // LISTLOAD / LISTSAVE: on the PSP the player picks a save from the game's list
-// (saveNameList) and the dialog writes the choice into saveName. Here the choice
-// is made without asking: the save the game names, else for loading the first
-// one that exists and for saving the first free one (or the first, to overwrite).
+// (saveNameList) and the dialog writes the choice into saveName; whatever name the
+// game left there is not used (Rengoku II leaves "_DATA" and lists _DATA0000..0004).
+// Here the choice is made without asking: the slot last loaded or saved, else for
+// loading the first that exists and for saving the first free one.
+std::string g_last_slot;  // game + save name of the slot used last
+
 void choose_from_list(GuestMemory &memory, std::uint32_t parameters, bool loading) {
-    const std::string named = read_field(memory, parameters + kSaveName, 20u);
-    if (!named.empty() && named != "<>") return;
     const std::uint32_t list = memory.load32(parameters + kSaveNameList);
     if (list == 0u || !memory.contains(list, 20u)) return;
     const std::string game = read_field(memory, parameters + kGameName, 13u);
     const std::string file = read_field(memory, parameters + kFileName, 13u);
-    std::string chosen, first;
+    std::string chosen, first, last;
     for (std::uint32_t entry = list; memory.contains(entry, 20u) && entry < list + 20u * 100u; entry += 20u) {
         const std::string name = read_field(memory, entry, 20u);
         if (name.empty()) break;
@@ -256,8 +261,10 @@ void choose_from_list(GuestMemory &memory, std::uint32_t parameters, bool loadin
         std::error_code error;
         const fs::path folder = memory_stick_root() / "PSP" / "SAVEDATA" / (game + name);
         const bool exists = file.empty() ? fs::is_directory(folder, error) : fs::exists(folder / file, error);
-        if (exists == loading) { chosen = name; break; }
+        if (game + name == g_last_slot && (exists || !loading)) last = name;
+        if (chosen.empty() && exists == loading) chosen = name;
     }
+    if (!last.empty()) chosen = last;
     if (chosen.empty()) chosen = first;
     if (chosen.empty()) return;
     memory.zero(parameters + kSaveName, 20u);
@@ -275,6 +282,8 @@ std::uint32_t perform(GuestMemory &memory, std::uint32_t parameters) {
     case 8u: result = sizes(memory, parameters); break;
     default: result = kLoadParam; break;
     }
+    if (result == 0u && mode <= 5u)
+        g_last_slot = read_field(memory, parameters + kGameName, 13u) + read_field(memory, parameters + kSaveName, 20u);
     std::cerr << "[savedata] mode=" << mode << " game=\"" << read_field(memory, parameters + kGameName, 13u)
               << "\" save=\"" << read_field(memory, parameters + kSaveName, 20u) << "\" file=\""
               << read_field(memory, parameters + kFileName, 13u) << "\" size="
