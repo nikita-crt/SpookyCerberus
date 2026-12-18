@@ -552,7 +552,43 @@ void register_rengoku_misc_hle(psprecomp::Runtime &rt) {
         });
 }
 
+// sceAudio calls SpongeBob never made. Rengoku II reserves a channel and then
+// changes how many samples each output carries: ignoring that played only part
+// of every block, so the music ran fast.
+void register_audio_extras_hle(psprecomp::Runtime &rt) {
+    rt.register_hle("sceAudio", 0xCB2E439Eu,  // sceAudioSetChannelDataLen(channel, samples)
+        [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) {
+            const std::uint32_t channel = ctx.gpr[4], samples = ctx.gpr[5];
+            if (channel >= 8u) { ctx.set_gpr(2, 0x80260003u); return; }
+            if (!audio_channels[channel].reserved) { ctx.set_gpr(2, 0x80260001u); return; }
+            if (samples == 0u || (samples & 63u) != 0u || samples > 65472u) { ctx.set_gpr(2, 0x80260006u); return; }
+            static int logged = 0;
+            if (logged++ < 8)
+                std::cerr << "[audio] channel " << channel << " data length " << audio_channels[channel].sample_count
+                          << " -> " << samples << "\n";
+            audio_channels[channel].sample_count = samples;
+            ctx.set_gpr(2, 0u);
+        });
+    rt.register_hle("sceAudio", 0x95FD0C2Du,  // sceAudioChangeChannelConfig(channel, format)
+        [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) {
+            const std::uint32_t channel = ctx.gpr[4], format = ctx.gpr[5];
+            if (channel >= 8u) { ctx.set_gpr(2, 0x80260003u); return; }
+            if (format != 0u && format != 0x10u) { ctx.set_gpr(2, 0x80260007u); return; }
+            audio_channels[channel].format = format;
+            ctx.set_gpr(2, 0u);
+        });
+    rt.register_hle("sceAudio", 0xB7E1D8E7u,  // sceAudioChangeChannelVolume(channel, left, right)
+        [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) {
+            const std::uint32_t channel = ctx.gpr[4];
+            if (channel >= 8u) { ctx.set_gpr(2, 0x80260003u); return; }
+            audio_channels[channel].left_volume = ctx.gpr[5];
+            audio_channels[channel].right_volume = ctx.gpr[6];
+            ctx.set_gpr(2, 0u);
+        });
+}
+
 void register_rengoku_kernel_hle(psprecomp::Runtime &rt) {
+    register_audio_extras_hle(rt);
     register_sema_hle(rt);
     register_event_flag_hle(rt);
     register_thread_extras_hle(rt);
