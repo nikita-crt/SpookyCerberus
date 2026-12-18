@@ -5,6 +5,7 @@
 // - Semaphores and event flags, with real waiting: a thread that waits is parked
 //   until another one signals, or until its timeout runs out.
 // - Sleeping and waking threads, changing priorities, deleting threads.
+// - VBlank interrupt handlers (the game counts frames there).
 // - Asynchronous file reads (done at once; the "poll" then reports them done).
 // - Small things: cache flushes, clock speeds, the UMD drive, the Sony modules in
 //   USRDIR/DLL (the game loads them; here the HLE already does their work).
@@ -427,6 +428,70 @@ void register_async_io_hle(psprecomp::Runtime &rt) {
     rt.register_hle("IoFileMgrForUser", 0x35DBD746u, async_done);
 }
 
+// --- VBlank interrupt handlers -----------------------------------------------
+
+// The game hangs a function on the PSP's VBlank interrupt (60 times a second)
+// with sceKernelRegisterSubIntrHandler: Rengoku II counts frames there, and its
+// fades and timers stand still without it. We call each enabled handler once per
+// virtual VBlank, from the starvation hook (like a real interrupt: wherever the
+// running thread happens to be).
+constexpr std::uint32_t kVblankInterrupt = 30u;
+
+struct VblankHandler {
+    std::uint32_t function{};
+    std::uint32_t argument{};
+    bool enabled{};
+};
+std::map<std::uint32_t, VblankHandler> vblank_handlers;  // by sub-interrupt number
+std::uint64_t vblank_interrupts_done = 0u;
+
+void vblank_interrupt_tick(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &ctx) {
+    const std::uint64_t due = virtual_time_us / kVblankPeriodUs;
+    if (vblank_interrupts_done >= due) return;
+    // After a long jump of the clock, catch up on at most a few interrupts.
+    vblank_interrupts_done = std::max(vblank_interrupts_done, due - std::min<std::uint64_t>(due, 4u));
+    while (vblank_interrupts_done < due) {
+        ++vblank_interrupts_done;
+        for (const auto &[sub, handler] : vblank_handlers) {
+            if (!handler.enabled || handler.function == 0u) continue;
+            const GuestCallResult result = host_call_guest(rt, ctx, handler.function, {sub, handler.argument});
+            static bool warned = false;
+            if (!result.ok && !warned) {
+                warned = true;
+                std::cerr << "[intr] VBlank handler " << psprecomp::hex32(handler.function) << " failed\n";
+            }
+        }
+    }
+}
+
+void register_interrupt_hle(psprecomp::Runtime &rt) {
+    // sceKernelRegisterSubIntrHandler(interrupt, sub, function, argument).
+    rt.register_hle("InterruptManager", 0xCA04A2B9u,
+        [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) {
+            std::cerr << "[intr] register interrupt=" << ctx.gpr[4] << " sub=" << ctx.gpr[5] << " handler="
+                      << psprecomp::hex32(ctx.gpr[6]) << " arg=" << psprecomp::hex32(ctx.gpr[7]) << "\n";
+            if (ctx.gpr[4] == kVblankInterrupt) {
+                VblankHandler &handler = vblank_handlers[ctx.gpr[5]];
+                handler.function = ctx.gpr[6];
+                handler.argument = ctx.gpr[7];
+                vblank_interrupts_done = virtual_time_us / kVblankPeriodUs;
+            }
+            ctx.set_gpr(2, 0u);
+        });
+    // sceKernelReleaseSubIntrHandler(interrupt, sub).
+    rt.register_hle("InterruptManager", 0xD61E6961u,
+        [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) {
+            if (ctx.gpr[4] == kVblankInterrupt) vblank_handlers.erase(ctx.gpr[5]);
+            ctx.set_gpr(2, 0u);
+        });
+    // sceKernelEnableSubIntr(interrupt, sub).
+    rt.register_hle("InterruptManager", 0xFB8E22ECu,
+        [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) {
+            if (ctx.gpr[4] == kVblankInterrupt) vblank_handlers[ctx.gpr[5]].enabled = true;
+            ctx.set_gpr(2, 0u);
+        });
+}
+
 // --- Everything else ---------------------------------------------------------
 
 void return_zero(psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) { ctx.set_gpr(2, 0u); }
@@ -451,9 +516,6 @@ void register_rengoku_misc_hle(psprecomp::Runtime &rt) {
         {"scePower", 0x843FBF43u},           // scePowerSetCpuClockFrequency
         {"scePower", 0xB8D7B3FBu},           // scePowerSetBusClockFrequency
         {"scePower", 0xD3075926u},           // scePowerIsLowBattery
-        {"InterruptManager", 0xCA04A2B9u},   // sceKernelRegisterSubIntrHandler (logged below)
-        {"InterruptManager", 0xD61E6961u},   // sceKernelReleaseSubIntrHandler
-        {"InterruptManager", 0xFB8E22ECu},   // sceKernelEnableSubIntr
         {"ModuleMgrForUser", 0x50F0C1ECu},   // sceKernelStartModule
         {"ModuleMgrForUser", 0xD675EBB8u},   // sceKernelSelfStopUnloadModule
     };
@@ -495,5 +557,6 @@ void register_rengoku_kernel_hle(psprecomp::Runtime &rt) {
     register_event_flag_hle(rt);
     register_thread_extras_hle(rt);
     register_async_io_hle(rt);
+    register_interrupt_hle(rt);
     register_rengoku_misc_hle(rt);
 }

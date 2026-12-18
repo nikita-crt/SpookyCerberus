@@ -2934,6 +2934,7 @@ void install_spongebob_profile(psprecomp::Runtime &rt) {
         [](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
             if (g_host_call_active) return;  // frozen clock / no yields during host calls
             virtual_time_us += kTickMicroseconds;
+            vblank_interrupt_tick(rt, ctx);  // Rengoku II: the game's VBlank handler
             promote_expired_delays();
             preempt_for_higher_priority(rt, ctx);
 
