@@ -8,6 +8,7 @@
 #include "history.hpp"
 #include "platform.hpp"
 #include "setup.hpp"
+#include "textures.hpp"
 #include "update.hpp"
 
 #include <SDL.h>
@@ -73,6 +74,51 @@ private:
     std::thread thread_;
 };
 
+// A name that every file system takes.
+std::string file_stem(std::string name) {
+    for (char &c : name)
+        if (std::strchr("<>:\"/\\|?*", c) != nullptr || static_cast<unsigned char>(c) < 32u) c = '_';
+    return name;
+}
+
+bool write_bytes(const fs::path &file, const std::uint8_t *data, std::size_t size) {
+    std::error_code error;
+    fs::create_directories(file.parent_path(), error);
+    std::ofstream out(file, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char *>(data), static_cast<std::streamsize>(size));
+    return static_cast<bool>(out);
+}
+
+// --extract: the game's pictures as PNG, its music (.at3, ATRAC3plus in WAV) and its movies (.pmf, PSMF) as they are.
+void extract_everything(const Locations &where, const fs::path &out, Progress &progress) {
+    GameArchive archive(where.game() / "PSP_GAME" / "USRDIR");
+    for (const MovieFolder &folder : find_movies(archive))
+        for (const MovieFile &movie : folder.movies)
+            if (const ArchiveEntry *entry = archive.find(movie.number)) {
+                const std::vector<std::uint8_t> bytes = archive.read(*entry);
+                write_bytes(out / "movies" / file_stem(folder.title) / (file_stem(movie.title) + ".pmf"), bytes.data(), bytes.size());
+            }
+    for (const MusicTrack &track : find_music(archive))
+        if (const ArchiveEntry *entry = archive.find(track.number)) {
+            const std::vector<std::uint8_t> bytes = archive.read(*entry);
+            write_bytes(out / "music" / (file_stem(track.title) + ".at3"), bytes.data(), bytes.size());
+        }
+    progress.say("Looking for pictures...");
+    TextureLibrary textures(archive);
+    while (!textures.ready()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    std::size_t saved = 0u;
+    static const char *kFolders[] = {"screens", "scenes", "models", "other"};
+    for (const TextureEntry &entry : textures.entries()) {
+        const std::optional<Image> picture = textures.decode(entry);
+        if (!picture) continue;
+        const std::vector<std::uint8_t> png = encode_png(*picture);
+        if (write_bytes(out / "textures" / kFolders[static_cast<int>(entry.group)] / (file_stem(entry.name) + ".png"), png.data(), png.size()))
+            ++saved;
+    }
+    progress.say("Saved " + std::to_string(saved) + " of " + std::to_string(textures.entries().size()) +
+                 " pictures, the music and the movies in " + out.string());
+}
+
 int terminal(const Locations &where, int argc, char **argv) {
     Progress progress;
     const auto watch = [&](const std::function<void()> &job) {
@@ -111,12 +157,17 @@ int terminal(const Locations &where, int argc, char **argv) {
                     std::cout << "Updated to Cyborg Kitty " << release.version
                               << (update_kind() == UpdateKind::Installer ? ": follow the installer." : ".") << std::endl;
                 }
+            } else if (option == "--extract" && has_value) {
+                const fs::path out = argv[++i];
+                if (!fs::is_directory(where.game() / "PSP_GAME" / "USRDIR")) throw std::runtime_error("Give the disc first: --disc <iso>");
+                watch([&] { extract_everything(where, out, progress); });
+                std::cout << progress.text() << std::endl;
             } else if (option == "--play") {
                 if (what_is_missing(where) != Need::Nothing) throw std::runtime_error("The game is not ready: --build");
                 if (!play(where)) throw std::runtime_error("The game stopped: " + (where.data / "game.log").string());
             } else {
                 std::cerr << "CyborgKitty [--disc <iso>] [--eboot <decrypted EBOOT>] [--build] [--play]\n"
-                             "          [--check-update] [--update]\n";
+                             "          [--check-update] [--update] [--extract <folder>]\n";
                 return option == "--help" ? 0 : 2;
             }
         }
@@ -220,6 +271,26 @@ private:
     void background_movie_frame();
     void stop_background_movie();
     void play_track(std::size_t index);
+    // The Textures gallery (textures.hpp).
+    void texture_page();
+    void show_texture(std::size_t index);
+    SDL_Texture *thumbnail(std::size_t index);
+    void drop_thumbnails();
+    void archive_note();
+    std::unique_ptr<TextureLibrary> textures_;
+    bool textures_open_{};
+    char texture_filter_[64]{};
+    int texture_kind_{};
+    bool texture_gallery_{true};
+    bool texture_actual_size_{};
+    std::size_t texture_index_{~std::size_t{0}};  // the one picked
+    std::optional<Image> texture_;
+    SDL_Texture *texture_view_{};
+    std::map<std::size_t, SDL_Texture *> thumbnails_;
+    std::future<void> archive_job_;
+    std::atomic<std::size_t> archive_done_{0}, archive_total_{0};
+    std::string archive_message_;
+    fs::path archive_folder_;
     [[nodiscard]] std::size_t random_track() const;
     [[nodiscard]] unsigned music_plays() const;
     // The History page (history.hpp): the game's story, in chapters.
@@ -330,6 +401,9 @@ bool Window::open() {
 }
 
 void Window::close() {
+    drop_thumbnails();
+    if (texture_view_ != nullptr) SDL_DestroyTexture(texture_view_);
+    texture_view_ = nullptr;
     stop_movie();
     stop_background_movie();
     mixer_.reset();
@@ -672,7 +746,7 @@ void Window::background_movie_frame() {
     for (const MovieFolder &folder : movies_)
         for (const MovieFile &movie : folder.movies)
             if (movie.background) list.push_back(&movie);
-    const bool wanted = movie_background_ && media_available() && movie_ == nullptr && !history_open_ && !list.empty() &&
+    const bool wanted = movie_background_ && media_available() && movie_ == nullptr && !history_open_ && !textures_open_ && !list.empty() &&
                         archive_ != nullptr;
     if (!wanted) {
         stop_background_movie();
@@ -769,6 +843,8 @@ void Window::background() {
     const ImU32 dark = IM_COL32(12, 10, 18, 230), clear = IM_COL32(12, 10, 18, 70);
     draw->AddRectFilledMultiColor(view->Pos, {view->Pos.x + view->Size.x * 0.68f, view->Pos.y + view->Size.y}, dark,
                                   clear, clear, dark);
+    draw->AddRectFilled({view->Pos.x + view->Size.x * 0.68f, view->Pos.y}, {view->Pos.x + view->Size.x, view->Pos.y + view->Size.y},
+                        clear);
 }
 
 // Bottom right, as small as the update buttons: the movies behind, the music
@@ -953,6 +1029,240 @@ void Window::movie_player() {
         ImGui::End();
     }
     if (stop) stop_movie();
+}
+
+// ---- The Textures gallery (textures.hpp)
+
+namespace {
+
+const char *kTextureKinds[] = {"Everything", "Menus and screens", "Scenes", "Models", "Other files"};
+
+std::string lower_text(std::string text) {
+    for (char &c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return text;
+}
+
+// A checkerboard behind transparent pixels.
+void checkerboard(ImDrawList *draw, ImVec2 a, ImVec2 b, float cell) {
+    draw->AddRectFilled(a, b, IM_COL32(70, 70, 78, 255));
+    for (float y = a.y; y < b.y; y += cell)
+        for (float x = a.x + (static_cast<int>((y - a.y) / cell) % 2 == 0 ? 0.f : cell); x < b.x; x += cell * 2.f)
+            draw->AddRectFilled({x, y}, {std::min(x + cell, b.x), std::min(y + cell, b.y)}, IM_COL32(100, 100, 110, 255));
+}
+
+}  // namespace
+
+void Window::show_texture(std::size_t index) {
+    texture_index_ = index;
+    texture_gallery_ = false;
+    texture_ = textures_->decode(textures_->entries()[index]);
+    if (texture_view_ != nullptr) SDL_DestroyTexture(texture_view_);
+    texture_view_ = texture_ ? texture_of(*texture_) : nullptr;
+}
+
+SDL_Texture *Window::thumbnail(std::size_t index) {
+    const std::optional<Image> picture = textures_->decode(textures_->entries()[index]);
+    SDL_Texture *texture = picture ? texture_of(*picture) : nullptr;
+    thumbnails_[index] = texture;
+    return texture;
+}
+
+void Window::drop_thumbnails() {
+    for (auto &[index, texture] : thumbnails_)
+        if (texture != nullptr) SDL_DestroyTexture(texture);
+    thumbnails_.clear();
+}
+
+// "Saving 12 of 400", then where they went, with a button to open the folder.
+void Window::archive_note() {
+    if (archive_job_.valid()) {
+        if (archive_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            archive_job_.get();
+            archive_message_ = "Saved " + std::to_string(archive_done_.load()) + " in " + archive_folder_.string();
+        } else {
+            ImGui::SameLine();
+            ImGui::TextDisabled("Saving %zu of %zu...", archive_done_.load(), archive_total_.load());
+            return;
+        }
+    }
+    if (archive_message_.empty()) return;
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", archive_message_.c_str());
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Open folder")) open_url(archive_folder_.string());
+}
+
+// Every picture in the game: a list on the left, a gallery or the picked one on the right.
+void Window::texture_page() {
+    if (textures_ == nullptr && archive_ != nullptr) textures_ = std::make_unique<TextureLibrary>(*archive_);
+    const ImGuiViewport *view = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(view->Pos);
+    ImGui::SetNextWindowSize(view->Size);
+    ImGui::Begin("Textures", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    if (ImGui::Button("Back") || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ImGui::IsAnyItemActive())) {
+        textures_open_ = false;
+        drop_thumbnails();
+    }
+    ImGui::SameLine();
+    if (step_font != nullptr) ImGui::PushFont(step_font);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Textures");
+    if (step_font != nullptr) ImGui::PopFont();
+    if (textures_ == nullptr || !textures_->ready()) {
+        ImGui::TextDisabled("Looking through the game's files...");
+        ImGui::ProgressBar(textures_ != nullptr ? textures_->progress() : 0.f);
+        ImGui::End();
+        return;
+    }
+    const std::vector<TextureEntry> &entries = textures_->entries();
+    const std::string filter = lower_text(texture_filter_);
+    std::vector<std::size_t> shown;
+    for (std::size_t i = 0u; i < entries.size(); ++i) {
+        const TextureEntry &entry = entries[i];
+        if (texture_kind_ != 0 && static_cast<int>(entry.group) != texture_kind_ - 1) continue;
+        if (!filter.empty() && lower_text(entry.name).find(filter) == std::string::npos) continue;
+        shown.push_back(i);
+    }
+    const auto at = std::find(shown.begin(), shown.end(), texture_index_);
+    std::optional<std::size_t> chosen;
+
+    const float list_width = std::max(260 * scale_, view->Size.x * 0.24f);
+    ImGui::BeginChild("list", {list_width, 0}, ImGuiChildFlags_Borders);
+    ImGui::SetNextItemWidth(-1);
+    ImGui::InputTextWithHint("##filter", "Search (scene, model, file number)", texture_filter_, sizeof(texture_filter_));
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::Combo("##kind", &texture_kind_, kTextureKinds, IM_ARRAYSIZE(kTextureKinds))) texture_gallery_ = true;
+    ImGui::TextDisabled("%zu of %zu", shown.size(), entries.size());
+    ImGui::BeginChild("names");
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(shown.size()));
+    while (clipper.Step())
+        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+            const TextureEntry &entry = entries[shown[i]];
+            ImGui::PushID(static_cast<int>(shown[i]));
+            if (ImGui::Selectable(entry.name.c_str(), shown[i] == texture_index_ && !texture_gallery_)) chosen = shown[i];
+            ImGui::PopID();
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%dx%d, %s%s", entry.width, entry.height, entry.format.c_str(),
+                                  entry.copies > 1 ? (", found " + std::to_string(entry.copies) + " times").c_str() : "");
+        }
+    if (!shown.empty() && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::IsAnyItemActive()) {
+        if (ImGui::IsKeyPressed(ImGuiKey_DownArrow) && at != shown.end() && at + 1 != shown.end()) chosen = *(at + 1);
+        if (ImGui::IsKeyPressed(ImGuiKey_UpArrow) && at != shown.end() && at != shown.begin()) chosen = *(at - 1);
+    }
+    ImGui::EndChild();
+    ImGui::EndChild();
+    if (chosen) show_texture(*chosen);
+
+    ImGui::SameLine();
+    ImGui::BeginChild("picture", {0, 0}, ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    const fs::path folder = where_.data / "exports" / "textures";
+    if (ImGui::RadioButton("Gallery", texture_gallery_)) texture_gallery_ = true;
+    ImGui::SameLine();
+    ImGui::BeginDisabled(texture_index_ >= entries.size());
+    if (ImGui::RadioButton("Picture", !texture_gallery_)) texture_gallery_ = false;
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(archive_job_.valid());
+    if (ImGui::Button(("Save all " + std::to_string(shown.size()) + " as PNG").c_str())) {
+        archive_done_ = 0u;
+        archive_total_ = shown.size();
+        archive_folder_ = folder;
+        archive_message_.clear();
+        TextureLibrary *library = textures_.get();
+        archive_job_ = std::async(std::launch::async, [this, library, shown, folder] {
+            for (const std::size_t index : shown) {
+                const TextureEntry &entry = library->entries()[index];
+                if (const std::optional<Image> picture = library->decode(entry)) {
+                    const std::vector<std::uint8_t> png = encode_png(*picture);
+                    write_bytes(folder / (file_stem(entry.name) + ".png"), png.data(), png.size());
+                }
+                ++archive_done_;
+            }
+        });
+    }
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Every picture the list shows, in %s.", folder.string().c_str());
+    archive_note();
+    if (texture_gallery_) {
+        // Thumbnails, a few new ones a frame.
+        ImGui::BeginChild("gallery");
+        const float cell = 120.f * scale_, pad = ImGui::GetStyle().ItemSpacing.x;
+        const int columns = std::max(1, static_cast<int>((ImGui::GetContentRegionAvail().x + pad) / (cell + pad)));
+        const int rows = (static_cast<int>(shown.size()) + columns - 1) / columns;
+        int made = 0;
+        ImGuiListClipper grid;
+        grid.Begin(rows, cell + ImGui::GetTextLineHeightWithSpacing() + pad);
+        while (grid.Step())
+            for (int row = grid.DisplayStart; row < grid.DisplayEnd; ++row)
+                for (int column = 0; column < columns; ++column) {
+                    const std::size_t place = static_cast<std::size_t>(row * columns + column);
+                    if (place >= shown.size()) break;
+                    const std::size_t index = shown[place];
+                    const TextureEntry &entry = entries[index];
+                    if (column > 0) ImGui::SameLine();
+                    ImGui::BeginGroup();
+                    const ImVec2 corner = ImGui::GetCursorScreenPos();
+                    ImGui::PushID(static_cast<int>(index));
+                    if (ImGui::InvisibleButton("thumb", {cell, cell})) chosen = index;
+                    ImGui::PopID();
+                    ImDrawList *draw = ImGui::GetWindowDrawList();
+                    const bool known = thumbnails_.contains(index);
+                    SDL_Texture *texture = known ? thumbnails_[index] : made < 12 ? (++made, thumbnail(index)) : nullptr;
+                    if (texture != nullptr) {
+                        const float fit = std::min(cell / entry.width, cell / entry.height);
+                        const ImVec2 a{corner.x + (cell - entry.width * fit) / 2.f, corner.y + (cell - entry.height * fit) / 2.f};
+                        const ImVec2 b{a.x + entry.width * fit, a.y + entry.height * fit};
+                        checkerboard(draw, a, b, 8.f * scale_);
+                        draw->AddImage(reinterpret_cast<ImTextureID>(texture), a, b);
+                    } else {
+                        draw->AddRect(corner, {corner.x + cell, corner.y + cell}, IM_COL32(90, 80, 110, 255));
+                    }
+                    if (ImGui::IsItemHovered()) {
+                        draw->AddRect(corner, {corner.x + cell, corner.y + cell}, IM_COL32(242, 200, 90, 255), 0.f, 0, 2.f);
+                        ImGui::SetTooltip("%s  %dx%d, %s", entry.name.c_str(), entry.width, entry.height, entry.format.c_str());
+                    }
+                    std::string label = entry.name;
+                    if (label.size() > 16u) label = label.substr(0u, 15u) + "~";
+                    ImGui::TextDisabled("%s", label.c_str());
+                    ImGui::EndGroup();
+                }
+        ImGui::EndChild();
+        if (chosen) show_texture(*chosen);
+    } else if (texture_ && texture_view_ != nullptr && texture_index_ < entries.size()) {
+        const TextureEntry &entry = entries[texture_index_];
+        ImGui::TextDisabled("%s   %dx%d, %s, in archive file %d%s", entry.name.c_str(), texture_->width, texture_->height,
+                            entry.format.c_str(), entry.number,
+                            entry.copies > 1 ? (" (and " + std::to_string(entry.copies - 1) + " more places)").c_str() : "");
+        if (ImGui::Button("Save as PNG")) {
+            const std::vector<std::uint8_t> png = encode_png(*texture_);
+            const fs::path out = folder / (file_stem(entry.name) + ".png");
+            if (write_bytes(out, png.data(), png.size())) {
+                archive_folder_ = folder;
+                archive_message_ = "Saved " + out.string();
+            }
+        }
+        ImGui::SameLine();
+        ImGui::Checkbox("Actual size", &texture_actual_size_);
+        // The picture, fitted (whole pixels when it is small) or at its size, on a checkerboard.
+        const ImVec2 room = ImGui::GetContentRegionAvail();
+        float fit = std::min(room.x / texture_->width, room.y / texture_->height);
+        if (fit >= 1.f) fit = std::floor(fit);
+        if (texture_actual_size_) fit = 1.f;
+        const ImVec2 size{texture_->width * fit, texture_->height * fit};
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        const ImVec2 a{origin.x + std::max(0.f, (room.x - size.x) / 2.f), origin.y + std::max(0.f, (room.y - size.y) / 2.f)};
+        const ImVec2 b{a.x + size.x, a.y + size.y};
+        ImDrawList *draw = ImGui::GetWindowDrawList();
+        draw->PushClipRect(origin, {origin.x + room.x, origin.y + room.y}, true);
+        checkerboard(draw, a, b, 12.f * scale_);
+        draw->AddImage(reinterpret_cast<ImTextureID>(texture_view_), a, b);
+        draw->PopClipRect();
+    } else if (texture_index_ < entries.size()) {
+        ImGui::TextDisabled("%s cannot be shown.", entries[texture_index_].name.c_str());
+    }
+    ImGui::EndChild();
+    ImGui::End();
 }
 
 // The game's story to read: chapters on the left, the text on the right in a
@@ -1167,6 +1477,10 @@ void Window::frame() {
         history_page();
         return;
     }
+    if (textures_open_) {
+        texture_page();
+        return;
+    }
     background();
     const ImGuiViewport *view = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(view->Pos);
@@ -1246,6 +1560,11 @@ void Window::frame() {
         }
         if (ImGui::Button("History", {button.x, 0})) history_open_ = true;
         ImGui::SetItemTooltip("The story of Rengoku II: how it was made, its debt to Dante's Purgatory, and how it was received.");
+        ImGui::SameLine();
+        ImGui::BeginDisabled(archive_ == nullptr);
+        if (ImGui::Button("Textures", {button.x, 0})) textures_open_ = true;
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("Every picture in the game: menus, scenes, models. Save them as PNG.");
         ImGui::TextDisabled("In the game, F1 opens the settings.");
     }
     movies_list();
@@ -1278,6 +1597,12 @@ int Window::run() {
     // CYBORGKITTY_MOVIE=<archive file>: plays that movie once the archive is read; CYBORGKITTY_SHOT_MOVIES opens the list.
     const char *shot_movie = std::getenv("CYBORGKITTY_MOVIE");
     if (std::getenv("CYBORGKITTY_SHOT_MOVIES") != nullptr) open_movies_ = true;
+    // CYBORGKITTY_SHOT_TEXTURES=gallery[:<search>] | <name>: the Textures gallery, or one picture.
+    const char *shot_texture = std::getenv("CYBORGKITTY_SHOT_TEXTURES");
+    if (shot_texture != nullptr) {
+        textures_open_ = true;
+        if (const char *colon = std::strchr(shot_texture, ':')) std::snprintf(texture_filter_, sizeof texture_filter_, "%s", colon + 1);
+    }
     // CYBORGKITTY_SHOT_HISTORY=<chapter>: the History page at that chapter (from 1).
     if (const char *chapter = std::getenv("CYBORGKITTY_SHOT_HISTORY")) {
         history_open_ = true;
@@ -1303,6 +1628,13 @@ int Window::run() {
                 for (const MovieFile &movie : folder.movies)
                     if (movie.number == std::atoi(shot_movie)) play_movie(movie);
             shot_movie = nullptr;
+        }
+        if (shot_texture != nullptr && textures_ != nullptr && textures_->ready()) {
+            const std::string wanted(shot_texture, std::strcspn(shot_texture, ":"));
+            texture_gallery_ = wanted == "gallery";
+            for (std::size_t i = 0u; i < textures_->entries().size(); ++i)
+                if (textures_->entries()[i].name == wanted) show_texture(i);
+            shot_texture = nullptr;
         }
         frame();
         ImGui::Render();

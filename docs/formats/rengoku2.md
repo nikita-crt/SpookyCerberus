@@ -41,7 +41,7 @@ Files have no names: the game asks for them by number. By their first bytes:
 | First bytes | Files | What |
 |---|---|---|
 | `00 00 00 00` | 2952 | not identified yet (many small files) |
-| `MIG.` | 46 | GIM pictures (Sony's texture format) |
+| `MIG.` | 46 | GIM pictures (below) |
 | `MSCR` | 45 | scripts |
 | `RIFF` | 44 | the music: ATRAC3plus in WAV (format 0xFFFE), 44.1 kHz stereo, all with a loop (`smpl`). Entry 13 is the title theme |
 | `PSMF` | 21 | the movies (below) |
@@ -50,6 +50,33 @@ Files have no names: the game asks for them by number. By their first bytes:
 | PNG | 8 | pictures |
 | `PACK` | 2 | not identified yet |
 | `VAGp` | 1 | PSP ADPCM sound |
+
+## Pictures (GIM)
+
+Reference: `profiles/rengoku2/launcher/textures.cpp`. To get them all as PNG (with the music and the movies):
+`CyborgKitty --extract <folder>`.
+
+Sony's texture format. 46 archive files are one GIM each (the logos, the gallery's art, the title screens); many more are
+packed inside the scenes (`MSCR`, the textures of each floor), the models (`OMG.`, the androids' skins), `.TDL` (fonts,
+menus, effects) and `PACK` files: 672 different pictures in all (2,300 counting copies).
+
+A 16-byte header, `MIG.00.1PSP` and zeros, then blocks: u16 id, u16 (0), u32 size (with this header), u32 offset to the next
+(the same), u32 where the block's own data starts (0x10). Block 0x02 is the file and holds the rest; 0x03 a picture, holding
+0x04 (image) and 0x05 (palette); 0xFF the file information (four strings: name, user, date, `gimconv` version), in
+only one file (`konami.tm2`).
+
+Image and palette data (offsets from the start of that data):
+
+| Offset | Size | |
+|---|---|---|
+| 0x04 | 2 | format: 0 RGBA 5650, 1 RGBA 5551, 2 RGBA 4444, 3 RGBA 8888, 4 4-bit index, 5 8-bit index |
+| 0x06 | 2 | 1 when swizzled (stored in tiles of 16 bytes by 8 rows) |
+| 0x08, 0x0A | 2, 2 | width, height |
+| 0x0E | 2 | row alignment in bytes (16) |
+| 0x18 | 4 | offset of a table whose first entry is where the pixels start (0x40) |
+
+Images are 4-bit (1062) or 8-bit (194) with a 32-bit (or 5551) palette, or 5551 colours (36). The gallery's art is kept in
+512 × 512 textures with black rows under the picture.
 
 ## Movies (PSMF)
 

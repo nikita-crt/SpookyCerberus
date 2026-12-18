@@ -55,12 +55,15 @@ const ArchiveEntry *GameArchive::find(int number) const {
     return nullptr;
 }
 
-std::vector<std::uint8_t> GameArchive::read(const ArchiveEntry &entry) {
+std::vector<std::uint8_t> GameArchive::read(const ArchiveEntry &entry) { return read(entry, 0u, entry.size); }
+
+std::vector<std::uint8_t> GameArchive::read(const ArchiveEntry &entry, std::uint32_t offset, std::uint32_t size) {
+    if (offset > entry.size || size > entry.size - offset) return {};
     const std::lock_guard<std::mutex> lock(mutex_);
-    std::vector<std::uint8_t> bytes(entry.size);
+    std::vector<std::uint8_t> bytes(size);
     std::ifstream &stream = streams_[entry.part];
     stream.clear();
-    stream.seekg(static_cast<std::streamoff>(entry.offset));
+    stream.seekg(static_cast<std::streamoff>(entry.offset + offset));
     if (!stream.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()))) return {};
     return bytes;
 }

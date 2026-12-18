@@ -31,6 +31,8 @@ public:
     [[nodiscard]] const std::filesystem::path &part_path(const ArchiveEntry &entry) const { return parts_[entry.part]; }
     // The whole file. Empty when it cannot be read.
     [[nodiscard]] std::vector<std::uint8_t> read(const ArchiveEntry &entry);
+    // `size` bytes of it, from `offset`. Empty when they cannot be read.
+    [[nodiscard]] std::vector<std::uint8_t> read(const ArchiveEntry &entry, std::uint32_t offset, std::uint32_t size);
 
 private:
     std::vector<std::filesystem::path> parts_;
