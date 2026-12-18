@@ -25,6 +25,8 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <iostream>
@@ -185,16 +187,17 @@ bool next_picture(Movie &movie) {
             int size = 0;
             const int used = av_parser_parse2(movie.parser, movie.video, &data, &size, movie.video_es.data(),
                                               static_cast<int>(movie.video_es.size()), AV_NOPTS_VALUE, AV_NOPTS_VALUE, 0);
-            movie.video_es.erase(movie.video_es.begin(), movie.video_es.begin() + std::max(used, 0));
-            if (size > 0) {
-                if (av_new_packet(movie.packet, size) == 0) {
-                    std::memcpy(movie.packet->data, data, static_cast<std::size_t>(size));
-                    avcodec_send_packet(movie.video, movie.packet);
-                    av_packet_unref(movie.packet);
-                }
-                break;
+            // `data` may point into video_es itself: copy the picture out before
+            // dropping the consumed bytes.
+            bool sent = false;
+            if (size > 0 && av_new_packet(movie.packet, size) == 0) {
+                std::memcpy(movie.packet->data, data, static_cast<std::size_t>(size));
+                avcodec_send_packet(movie.video, movie.packet);
+                av_packet_unref(movie.packet);
+                sent = true;
             }
-            if (used <= 0) break;
+            movie.video_es.erase(movie.video_es.begin(), movie.video_es.begin() + std::max(used, 0));
+            if (sent || used <= 0) break;
         }
     }
     return false;
@@ -469,6 +472,13 @@ void register_mpeg_hle(psprecomp::Runtime &rt) {
                 if (!result.ok || added <= 0) break;
                 const std::uint8_t *bytes = m.raw_pointer(destination, static_cast<std::uint32_t>(added) * kPackSize);
                 if (bytes != nullptr) movie->stream.insert(movie->stream.end(), bytes, bytes + added * kPackSize);
+                // PSPRECOMP_MPEG_DUMP=<file>: append every pack the game puts (debugging).
+                if (const char *dump = std::getenv("PSPRECOMP_MPEG_DUMP"); dump != nullptr && bytes != nullptr) {
+                    if (std::FILE *f = std::fopen(dump, "ab")) {
+                        std::fwrite(bytes, kPackSize, static_cast<std::size_t>(added), f);
+                        std::fclose(f);
+                    }
+                }
                 movie->received += static_cast<std::uint64_t>(added) * kPackSize;
                 m.store32(ring + 4u, m.load32(ring + 4u) + static_cast<std::uint32_t>(added));
                 m.store32(ring + 8u, m.load32(ring + 8u) + static_cast<std::uint32_t>(added));
