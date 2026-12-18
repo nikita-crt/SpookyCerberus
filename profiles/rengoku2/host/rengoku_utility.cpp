@@ -12,6 +12,9 @@
 
 #include "rengoku_utility.hpp"
 
+#include <cstdio>
+#include <cstring>
+
 #include "psprecomp/common.hpp"
 
 #include <cstdlib>
@@ -134,6 +137,38 @@ void register_utility_hle(psprecomp::Runtime &rt) {
     const auto succeed = [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) { ctx.set_gpr(2, 0u); };
     rt.register_hle("sceUtility", 0x1579A159u, succeed);
     rt.register_hle("sceUtility", 0x64D50C56u, succeed);
+
+    // The internet stack. "Official Site" on the title starts all of it before it
+    // opens the browser; a missing call stopped the game. Starting and stopping
+    // succeed (there is nothing to start), and the browser then closes as cancelled.
+    static constexpr struct { const char *library; std::uint32_t nid; } kInternet[]{
+        {"sceNetInet", 0x17943399u},      // sceNetInetInit
+        {"sceNetInet", 0xA9ED66B9u},      // sceNetInetTerm
+        {"sceNetResolver", 0xF3370E61u},  // sceNetResolverInit
+        {"sceNetResolver", 0x6138194Au},  // sceNetResolverTerm
+        {"sceNetApctl", 0xE2F91F9Bu},     // sceNetApctlInit
+        {"sceNetApctl", 0xB3EDD0ECu},     // sceNetApctlTerm
+        {"sceSsl", 0x957ECBE2u},          // sceSslInit
+        {"sceSsl", 0x191CDEFFu},          // sceSslEnd
+        {"sceHttp", 0xAB1ABE07u},         // sceHttpInit
+        {"sceHttp", 0xD1C8945Eu},         // sceHttpEnd
+        {"sceHttp", 0xE4D21302u},         // sceHttpsInit
+        {"sceHttp", 0xF9D8EB63u},         // sceHttpsEnd
+        {"sceHttp", 0x87797BDDu},         // sceHttpsLoadDefaultCert
+        {"sceHttp", 0xF1657B22u},         // sceHttpLoadSystemCookie
+        {"sceHttp", 0x76D1363Bu},         // sceHttpSaveSystemCookie
+    };
+    for (const auto &call : kInternet) rt.register_hle(call.library, call.nid, succeed);
+    // sceNetEtherNtostr(mac, text): a MAC address as "aa:bb:cc:dd:ee:ff".
+    rt.register_hle("sceNet", 0x89360950u, [](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
+        const std::uint8_t *mac = rt.memory().raw_pointer(ctx.gpr[4], 6u);
+        char text[18] = "00:00:00:00:00:00";
+        if (mac != nullptr)
+            std::snprintf(text, sizeof text, "%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+        if (std::uint8_t *out = rt.memory().raw_pointer(ctx.gpr[5], sizeof text); out != nullptr)
+            std::memcpy(out, text, sizeof text);
+        ctx.set_gpr(2, 0u);
+    });
 }
 
 }  // namespace spongebob
