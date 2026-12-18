@@ -299,12 +299,14 @@ void update_ring_space(psprecomp::Runtime &rt, const Movie &movie) {
     rt.memory().store32(movie.ring + 12u, held);  // packetsAvail = packs still in the ring
 }
 
+// A timestamp in an SceMpegAu: the high word first, then the low word (the game
+// reads the low word at +4 and takes 0xFFFFFFFF there as "no timestamp").
 void store64(psprecomp::Runtime &rt, std::uint32_t address, std::int64_t value) {
-    rt.memory().store32(address, static_cast<std::uint32_t>(value));
-    rt.memory().store32(address + 4u, static_cast<std::uint32_t>(static_cast<std::uint64_t>(value) >> 32u));
+    rt.memory().store32(address, static_cast<std::uint32_t>(static_cast<std::uint64_t>(value) >> 32u));
+    rt.memory().store32(address + 4u, static_cast<std::uint32_t>(value));
 }
 
-// SceMpegAu: pts (8), dts (8), esBuffer, esSize.
+// SceMpegAu: pts (high, low), dts (high, low), esBuffer, esSize.
 void write_au(psprecomp::Runtime &rt, std::uint32_t au, std::int64_t pts, std::int64_t dts) {
     if (au == 0u) return;
     store64(rt, au, pts);
@@ -312,6 +314,21 @@ void write_au(psprecomp::Runtime &rt, std::uint32_t au, std::int64_t pts, std::i
 }
 
 void ok(psprecomp::AllegrexContext &ctx) { ctx.set_gpr(2, 0u); }
+
+// PSPRECOMP_MPEG_LOG: one line per movie call (what the game asked, what it got).
+bool trace_on() {
+    static const bool on = std::getenv("PSPRECOMP_MPEG_LOG") != nullptr;
+    return on;
+}
+void trace(const char *what, const psprecomp::AllegrexContext &ctx, const Movie *movie) {
+    if (!trace_on()) return;
+    std::cerr << "[mpeg] " << what << " -> " << psprecomp::hex32(ctx.gpr[2]);
+    if (movie != nullptr)
+        std::cerr << " received=" << movie->received << "/" << movie->stream_size << " ring=" << remaining(*movie) / kPackSize
+                  << " video_es=" << movie->video_es.size() << " audio_es=" << movie->audio_es.size()
+                  << " frames=" << movie->video_frames << "/" << movie->audio_frames << (movie->video_ended ? " ended" : "");
+    std::cerr << "\n";
+}
 
 }  // namespace
 
@@ -455,7 +472,7 @@ void register_mpeg_hle(psprecomp::Runtime &rt) {
             auto &m = rt.memory();
             const auto packets = static_cast<std::int32_t>(m.load32(ring));
             Movie *movie = movie_at(rt, m.load32(ring + 40u));
-            if (movie == nullptr || packets <= 0) { ctx.set_gpr(2, kErrorInvalidValue); return; }
+            if (movie == nullptr || packets <= 0) { ctx.set_gpr(2, kErrorInvalidValue); trace("RingbufferPut", ctx, movie); return; }
             movie->ring = ring;
             update_ring_space(rt, *movie);
             std::int32_t wanted = std::min(static_cast<std::int32_t>(ctx.gpr[5]), static_cast<std::int32_t>(ctx.gpr[6]));
@@ -488,26 +505,28 @@ void register_mpeg_hle(psprecomp::Runtime &rt) {
             }
             update_ring_space(rt, *movie);
             ctx.set_gpr(2, static_cast<std::uint32_t>(added_total));
+            trace("RingbufferPut", ctx, movie);
         });
     // sceMpegGetAvcAu(mpeg*, stream, au*, attr*).
     rt.register_hle("sceMpeg", 0xFE246728u,
         [](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
             Movie *movie = movie_at(rt, ctx.gpr[4]);
-            if (movie == nullptr) { ctx.set_gpr(2, 0xFFFFFFFFu); return; }
+            if (movie == nullptr) { ctx.set_gpr(2, 0xFFFFFFFFu); trace("GetAvcAu", ctx, movie); return; }
             const std::int64_t pts = movie->first_timestamp + movie->video_frames * kVideoStep;
-            if (movie->received == 0u) { write_au(rt, ctx.gpr[6], 0, 0); ctx.set_gpr(2, kErrorNoData); return; }
+            if (movie->received == 0u) { write_au(rt, ctx.gpr[6], 0, 0); ctx.set_gpr(2, kErrorNoData); trace("GetAvcAu", ctx, movie); return; }
             const bool ended = movie->video_ended || (stream_complete(*movie) && remaining(*movie) == 0u &&
                                                       movie->video_es.empty() && movie->video_flushed);
             write_au(rt, ctx.gpr[6], pts, ended ? -1 : pts - kVideoStep);
-            if (ended) { ctx.set_gpr(2, kErrorNoData); return; }
+            if (ended) { ctx.set_gpr(2, kErrorNoData); trace("GetAvcAu", ctx, movie); return; }
             if (ctx.gpr[7] != 0u) rt.memory().store32(ctx.gpr[7], 1u);
             ok(ctx);
+            trace("GetAvcAu", ctx, movie);
         });
     // sceMpegAvcDecode(mpeg*, au*, frameWidth, buffer**, gotPicture*).
     rt.register_hle("sceMpeg", 0x0E3C2E9Du,
         [](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
             Movie *movie = movie_at(rt, ctx.gpr[4]);
-            if (movie == nullptr) { ctx.set_gpr(2, 0xFFFFFFFFu); return; }
+            if (movie == nullptr) { ctx.set_gpr(2, 0xFFFFFFFFu); trace("AvcDecode", ctx, movie); return; }
             const std::uint32_t destination = ctx.gpr[7] != 0u ? rt.memory().load32(ctx.gpr[7]) : 0u;
             std::uint32_t got = 0u;
             if (next_picture(*movie)) {
@@ -521,26 +540,28 @@ void register_mpeg_hle(psprecomp::Runtime &rt) {
             if (ctx.gpr[8] != 0u) rt.memory().store32(ctx.gpr[8], got);
             update_ring_space(rt, *movie);
             ok(ctx);
+            trace("AvcDecode", ctx, movie);
         });
     // sceMpegGetAtracAu(mpeg*, stream, au*, attr*).
     rt.register_hle("sceMpeg", 0xE1CE83A7u,
         [](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
             Movie *movie = movie_at(rt, ctx.gpr[4]);
-            if (movie == nullptr) { ctx.set_gpr(2, 0xFFFFFFFFu); return; }
+            if (movie == nullptr) { ctx.set_gpr(2, 0xFFFFFFFFu); trace("GetAtracAu", ctx, movie); return; }
             movie->audio_wanted = true;
             const std::int64_t pts = movie->first_timestamp + movie->audio_frames * kAudioStep;
             const bool none = movie->received == 0u ||
                 (stream_complete(*movie) && remaining(*movie) == 0u && movie->audio_es.size() < 8u);
             write_au(rt, ctx.gpr[6], pts, none ? -1 : pts);
-            if (none) { ctx.set_gpr(2, kErrorNoData); return; }
+            if (none) { ctx.set_gpr(2, kErrorNoData); trace("GetAtracAu", ctx, movie); return; }
             if (ctx.gpr[7] != 0u) rt.memory().store32(ctx.gpr[7], 0u);
             ok(ctx);
+            trace("GetAtracAu", ctx, movie);
         });
     // sceMpegAtracDecode(mpeg*, au*, buffer, init): 2048 stereo samples.
     rt.register_hle("sceMpeg", 0x800C44DFu,
         [](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
             Movie *movie = movie_at(rt, ctx.gpr[4]);
-            if (movie == nullptr) { ctx.set_gpr(2, 0xFFFFFFFFu); return; }
+            if (movie == nullptr) { ctx.set_gpr(2, 0xFFFFFFFFu); trace("AtracDecode", ctx, movie); return; }
             auto *out = reinterpret_cast<std::int16_t *>(rt.memory().raw_pointer(ctx.gpr[6], kAtracOutputSize));
             if (out != nullptr) {
                 std::memset(out, 0, kAtracOutputSize);
@@ -550,6 +571,7 @@ void register_mpeg_hle(psprecomp::Runtime &rt) {
                                            movie->first_timestamp + movie->audio_frames * kAudioStep);
             update_ring_space(rt, *movie);
             ok(ctx);
+            trace("AtracDecode", ctx, movie);
         });
 }
 
