@@ -8,7 +8,10 @@ From 0.80.2 down, the entries are Ocean Crab's, the project Cyborg Kitty is fork
 - **Movies**: every movie in the game (21), from its archive: the story, the other languages and two trailers, with sound.
 - The story's movies play behind the launcher's main page, silent (Movies, bottom right, turns them off).
 - **Music**: the launcher plays the game's title theme, or any of its 44 tracks, or all of them shuffled.
-- `docs/formats/rengoku2.md`: the game's archive (`DATA000.BIN`, "MCD3"), its movies and its DLC folder.
+- **Textures**: every picture in the game (672: the gallery's art, the logos and menus, each floor's textures, the androids'
+  skins, fonts and effects), in a gallery to browse or search, each one or all of them saved as PNG.
+- `CyborgKitty --extract <folder>`: the pictures as PNG, the music and the movies.
+- `docs/formats/rengoku2.md`: the game's archive (`DATA000.BIN`, "MCD3"), its pictures (GIM), its movies and its DLC folder.
 
 ## 0.0.1 (Cyborg Kitty)
 

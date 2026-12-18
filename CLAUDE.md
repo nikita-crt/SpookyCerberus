@@ -33,13 +33,13 @@ cmake --build out/kitty -j$(nproc)
 
 `profiles/rengoku2/launcher/` (`-DRENGOKU_LAUNCHER=ON`), adaptado del de Ocean Crab: elegir la ISO (copia el DLC
 `ULUS10127_DATA0000` si está junto a ella), el EBOOT descifrado, compilar el juego como `.so` y Jugar; fondo PIC1,
-ícono ICON0, **Movies** (los 21 PSMF del archivo; `launcher/catalog.cpp` les pone nombre, reproductor PSMF propio en `launcher/media.cpp`), videos de fondo, **música** (las 44 pistas, con aleatorio), History (`launcher/history.cpp`, del documento de investigación, en inglés) y actualizaciones (releases de
+ícono ICON0, **Movies** (los 21 PSMF del archivo; `launcher/catalog.cpp` les pone nombre, reproductor PSMF propio en `launcher/media.cpp`), videos de fondo, **música** (las 44 pistas, con aleatorio), **Textures** (las 672 imágenes GIM/PNG, `launcher/textures.cpp`; `--extract <carpeta>` las saca en PNG con música y videos), History (`launcher/history.cpp`, del documento de investigación, en inglés) y actualizaciones (releases de
 `santiagoarce-rgb/CyborgKitty`, versión `CYBORGKITTY_VERSION` en `launcher/CMakeLists.txt`). Sin los visores de
 SpongeBob. Datos en `~/.local/share/cyborgkitty` (`game/`, `build/`, `memstick/`, que el launcher pasa como
 `PSPRECOMP_MEMORY_STICK`). AppImage: `packaging/appimage/build.sh out/appimage`. Probar sin tocar datos:
 `CYBORGKITTY_DATA=<carpeta>`, `CyborgKitty --disc <iso> --eboot <elf> --build --play`, capturas con
 `CYBORGKITTY_SHOT=<bmp>` (`CYBORGKITTY_SHOT_HISTORY=<capítulo>`, `CYBORGKITTY_SHOT_EBOOT_HELP=1`), con
-`SDL_VIDEODRIVER=offscreen`; `CYBORGKITTY_MOVIE=<entrada>` reproduce un video, `CYBORGKITTY_SHOT_MOVIES=1` abre la lista. Archivo DATA ("MCD3", `launcher/archive.cpp`) y videos: `docs/formats/rengoku2.md`.
+`SDL_VIDEODRIVER=offscreen`; `CYBORGKITTY_MOVIE=<entrada>` reproduce un video, `CYBORGKITTY_SHOT_MOVIES=1` abre la lista, `CYBORGKITTY_SHOT_TEXTURES=gallery[:<búsqueda>]` o `=<nombre>` la galería. Archivo DATA ("MCD3", `launcher/archive.cpp`) y videos: `docs/formats/rengoku2.md`.
 
 ## Datos del juego
 
