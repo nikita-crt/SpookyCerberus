@@ -222,6 +222,19 @@ void TextureLibrary::scan() {
         const char *kind = group == TextureGroup::Scenes ? "Scene " : group == TextureGroup::Models ? "Model " : "File ";
         int count = 0;
         const std::string_view all(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+        // The names the picture lists give (".TDL": count, then 24 bytes each: name, size, where from the list).
+        std::map<std::size_t, std::string> listed;
+        for (std::size_t at = all.find(".TDL"); at != std::string_view::npos; at = all.find(".TDL", at + 1u)) {
+            if (at + 16u > bytes.size()) break;
+            const std::uint8_t *head = bytes.data() + at;
+            const std::uint32_t entries = head[4] | (head[5] << 8u) | (head[6] << 16u) | (std::uint32_t{head[7]} << 24u);
+            if (entries == 0u || entries > 4096u || at + 16u + 24u * entries > bytes.size()) continue;
+            for (std::uint32_t k = 0; k < entries; ++k) {
+                const std::uint8_t *row = head + 16 + 24 * k;
+                const std::uint32_t from = row[20] | (row[21] << 8u) | (row[22] << 16u) | (std::uint32_t{row[23]} << 24u);
+                listed[at + from] = std::string(reinterpret_cast<const char *>(row), strnlen(reinterpret_cast<const char *>(row), 16));
+            }
+        }
         for (std::size_t at = all.find(kGimMagic); at != std::string_view::npos; at = all.find(kGimMagic, at + 1u)) {
             const std::size_t size = gim_size(bytes.data() + at, bytes.size() - at);
             if (size == 0u) continue;
@@ -235,6 +248,8 @@ void TextureLibrary::scan() {
                 continue;
             }
             std::string name = gim.name;
+            if (name.empty())
+                if (const auto found = listed.find(at); found != listed.end()) name = found->second + " (" + std::to_string(file.number) + ")";
             if (name.empty())
                 name = group == TextureGroup::Screens && at == 0u ? "Picture " + std::to_string(file.number)
                                                                   : kind + std::to_string(file.number) + " #" + std::to_string(count);

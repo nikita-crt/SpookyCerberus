@@ -9,7 +9,8 @@ From 0.80.2 down, the entries are Ocean Crab's, the project Cyborg Kitty is fork
 - The story's movies play behind the launcher's main page, silent (Movies, bottom right, turns them off).
 - **Music**: the launcher plays the game's title theme, or any of its 44 tracks, or all of them shuffled.
 - **Textures**: every picture in the game (672: the gallery's art, the logos and menus, each floor's textures, the androids'
-  skins, fonts and effects), in a gallery to browse or search, each one or all of them saved as PNG.
+  skins, fonts and effects), in a gallery to browse or search, each one or all of them saved as PNG. The levels'
+  textures carry the names their scenes give them (`map_wall02 (2121)`).
 - **Museum**: the launcher's main page has a Museum button, with History, Models, Sounds, Text, Textures, Movies, Unused and Your collection as rooms.
 - **Models**: every 3D model in the game (376: the robots' parts, the bosses with their animations, the items, the levels'
   pieces) and every level (the tower's floors, boss rooms and arenas, with their shadows), turned with the mouse, with
