@@ -1259,6 +1259,48 @@ struct PartitionTable {
 
 PartitionTable partition_table{};
 
+// The user arena hands out memory upward from next_address and takes it back:
+// Rengoku II deletes its 20 MiB main heap (an FPL) to give the web browser 12 MiB,
+// and creates it again afterwards. Freed ranges are reused first (first fit), and
+// a range freed at the top lowers next_address. Returns 0 when nothing fits.
+std::vector<std::pair<std::uint32_t, std::uint32_t>> free_user_ranges;  // {address, size}, sorted
+std::uint32_t user_free_memory();
+
+std::uint32_t allocate_user_range(std::uint32_t size) {
+    for (auto it = free_user_ranges.begin(); it != free_user_ranges.end(); ++it) {
+        if (it->second < size) continue;
+        const std::uint32_t address = it->first;
+        if (it->second == size) free_user_ranges.erase(it);
+        else { it->first += size; it->second -= size; }
+        return address;
+    }
+    if (size > user_free_memory()) return 0u;
+    const std::uint32_t address = partition_table.next_address;
+    partition_table.next_address += size;
+    return address;
+}
+
+void free_user_range(std::uint32_t address, std::uint32_t size) {
+    if (size == 0u) return;
+    auto it = std::lower_bound(free_user_ranges.begin(), free_user_ranges.end(), std::make_pair(address, 0u));
+    it = free_user_ranges.insert(it, {address, size});
+    // Merge with the neighbours.
+    if (it + 1 != free_user_ranges.end() && it->first + it->second == (it + 1)->first) {
+        it->second += (it + 1)->second;
+        free_user_ranges.erase(it + 1);
+    }
+    if (it != free_user_ranges.begin() && (it - 1)->first + (it - 1)->second == it->first) {
+        (it - 1)->second += it->second;
+        it = free_user_ranges.erase(it) - 1;
+    }
+    // The top of the arena goes back to the free gap below the stacks.
+    if (!free_user_ranges.empty() && free_user_ranges.back().first + free_user_ranges.back().second ==
+                                         partition_table.next_address) {
+        partition_table.next_address = free_user_ranges.back().first;
+        free_user_ranges.pop_back();
+    }
+}
+
 struct FplPool {
     std::string name;
     std::uint32_t block_size{};
@@ -1684,13 +1726,20 @@ void register_sysmem_hle(psprecomp::Runtime &rt) {
         [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) { ctx.set_gpr(2, 0u); });
     // sceKernelMaxFreeMemSize / sceKernelTotalFreeMemSize: the real gap
     // between the user arena and the thread stacks (one contiguous block).
+    // Freed ranges count too: the largest one, or all of them for the total.
     rt.register_hle("SysMemUserForUser", 0xA291F107u,
         [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) {
-            ctx.set_gpr(2, user_free_memory());
-            std::cerr << "[sysmem] MaxFreeMemSize -> " << psprecomp::hex32(user_free_memory()) << "\n";
+            std::uint32_t largest = user_free_memory();
+            for (const auto &range : free_user_ranges) largest = std::max(largest, range.second);
+            ctx.set_gpr(2, largest);
+            std::cerr << "[sysmem] MaxFreeMemSize -> " << psprecomp::hex32(largest) << "\n";
         });
     rt.register_hle("SysMemUserForUser", 0xF919F628u,
-        [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) { ctx.set_gpr(2, user_free_memory()); });
+        [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) {
+            std::uint32_t total = user_free_memory();
+            for (const auto &range : free_user_ranges) total += range.second;
+            ctx.set_gpr(2, total);
+        });
     // sceKernelAllocPartitionMemory — simple upward arena.
     rt.register_hle("SysMemUserForUser", 0x237DBD4Fu,
         [](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
@@ -1699,9 +1748,13 @@ void register_sysmem_hle(psprecomp::Runtime &rt) {
             if (aligned == 0u) { ctx.set_gpr(2, 0x800200D9u); return; }
             PartitionBlock block{};
             block.name = ctx.gpr[5] != 0u ? rt.memory().read_c_string(ctx.gpr[5], 128u) : "partition";
-            block.address = partition_table.next_address;
+            block.address = allocate_user_range(aligned);
             block.size = aligned;
-            partition_table.next_address += aligned;
+            if (block.address == 0u) {
+                std::cerr << "[sysmem] no room for \"" << block.name << "\" size=" << psprecomp::hex32(aligned) << "\n";
+                ctx.set_gpr(2, 0x80020190u);  // SCE_KERNEL_ERROR_NO_MEMORY
+                return;
+            }
             const std::uint32_t uid = partition_table.next_uid++;
             std::cerr << "[sysmem] alloc \"" << block.name << "\" size=" << psprecomp::hex32(aligned)
                       << " -> " << psprecomp::hex32(block.address) << ".." << psprecomp::hex32(block.address + aligned)
@@ -1718,7 +1771,10 @@ void register_sysmem_hle(psprecomp::Runtime &rt) {
     // sceKernelFreePartitionMemory.
     rt.register_hle("SysMemUserForUser", 0xB6D61D02u,
         [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) {
-            partition_table.blocks.erase(ctx.gpr[4]);
+            const auto it = partition_table.blocks.find(ctx.gpr[4]);
+            if (it == partition_table.blocks.end()) { ctx.set_gpr(2, 0x800200CAu); return; }  // ILLEGAL_MEMBLOCK
+            free_user_range(it->second.address, it->second.size);
+            partition_table.blocks.erase(it);
             ctx.set_gpr(2, 0u);
         });
     // sceKernelPrintf — minimal: print the format string, ignore varargs.
@@ -2054,8 +2110,12 @@ void register_threadman_hle(psprecomp::Runtime &rt) {
             const std::uint32_t block_size = (ctx.gpr[7] + 63u) & ~63u;  // a3, 64-byte aligned.
             const std::uint32_t num_blocks = ctx.gpr[8];                  // a4 (t0).
             if (block_size == 0u || num_blocks == 0u) { ctx.set_gpr(2, 0x800200D9u); return; }
-            const std::uint32_t base = partition_table.next_address;
-            partition_table.next_address += block_size * num_blocks;
+            const std::uint32_t base = allocate_user_range(block_size * num_blocks);
+            if (base == 0u) {
+                std::cerr << "[fpl] no room for " << num_blocks << " x " << psprecomp::hex32(block_size) << "\n";
+                ctx.set_gpr(2, 0x80020190u);  // SCE_KERNEL_ERROR_NO_MEMORY
+                return;
+            }
             FplPool pool{};
             pool.name = ctx.gpr[4] != 0u ? rt.memory().read_c_string(ctx.gpr[4], 128u) : "fpl";
             pool.block_size = block_size;
@@ -2064,6 +2124,8 @@ void register_threadman_hle(psprecomp::Runtime &rt) {
             for (std::uint32_t i = 0u; i < num_blocks; ++i)
                 pool.free_list.push_back(base + i * block_size);
             const std::uint32_t uid = next_fpl_uid++;
+            std::cerr << "[fpl] create \"" << pool.name << "\" " << num_blocks << " x " << psprecomp::hex32(block_size)
+                      << " -> " << psprecomp::hex32(base) << " uid=" << uid << "\n";
             fpl_pools[uid] = std::move(pool);
             ctx.set_gpr(2, uid);
         });
@@ -2090,7 +2152,10 @@ void register_threadman_hle(psprecomp::Runtime &rt) {
         });
     rt.register_hle("ThreadManForUser", 0xED1410E0u,  // sceKernelDeleteFpl
         [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) {
-            fpl_pools.erase(ctx.gpr[4]);
+            const auto it = fpl_pools.find(ctx.gpr[4]);
+            if (it == fpl_pools.end()) { ctx.set_gpr(2, 0x80020198u); return; }
+            free_user_range(it->second.base_address, it->second.block_size * it->second.num_blocks);
+            fpl_pools.erase(it);
             ctx.set_gpr(2, 0u);
         });
 }
