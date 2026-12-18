@@ -21,6 +21,7 @@ struct SoundEntry {
     std::uint32_t offset{}, size{};
     std::uint32_t rate{};
     double seconds{};       // effects only
+    std::string code;       // music: the program's name for it (BGM_BOSS)
 };
 
 struct Sound {

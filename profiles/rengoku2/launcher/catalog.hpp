@@ -29,6 +29,7 @@ std::vector<MovieFolder> find_movies(const GameArchive &archive);
 struct MusicTrack {
     int number{-1};  // the archive entry; -1 = the disc's SND0.AT3
     std::string title;
+    std::string code;  // the program's own name for it (BGM_BOSS); empty when it has none
 };
 
 // Every piece of the game's music (44 ATRAC3plus tracks), the title theme first.

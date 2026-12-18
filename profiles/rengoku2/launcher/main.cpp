@@ -10,6 +10,7 @@
 #include "models.hpp"
 #include "platform.hpp"
 #include "setup.hpp"
+#include "program_text.hpp"
 #include "sounds.hpp"
 #include "texts.hpp"
 #include "textures.hpp"
@@ -247,12 +248,54 @@ ImFont *title_font = nullptr;
 ImFont *step_font = nullptr;
 ImFont *reading_font = nullptr;  // the History page
 
-void style(float scale, const fs::path &font) {
+std::u32string utf32(const std::string &text) {
+    std::u32string out;
+    for (std::size_t i = 0; i < text.size();) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        const int extra = c < 0x80u ? 0 : c < 0xE0u ? 1 : c < 0xF0u ? 2 : 3;
+        char32_t point = extra == 0 ? c : c & (0x3Fu >> extra);
+        for (int k = 1; k <= extra && i + k < text.size(); ++k) point = (point << 6u) | (static_cast<unsigned char>(text[i + k]) & 0x3Fu);
+        out += point;
+        i += static_cast<std::size_t>(extra) + 1u;
+    }
+    return out;
+}
+
+// A Japanese font of the system's, for the few Japanese lines the museum shows. Empty when there is none.
+fs::path japanese_font() {
+    static const char *const kCandidates[] = {
+#ifdef _WIN32
+        "C:/Windows/Fonts/YuGothM.ttc", "C:/Windows/Fonts/meiryo.ttc", "C:/Windows/Fonts/msgothic.ttc",
+#else
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc", "/usr/share/fonts/noto/NotoSansJP-Regular.otf",
+        "/usr/share/fonts/truetype/fonts-japanese-gothic.ttf", "/usr/share/fonts/vl-gothic/VL-Gothic-Regular.ttf",
+#endif
+    };
+    for (const char *candidate : kCandidates)
+        if (std::error_code error; fs::exists(candidate, error)) return candidate;
+    return {};
+}
+
+// `extra`: characters beyond the usual ones that the pages will show (the program's Japanese lines).
+void style(float scale, const fs::path &font, const std::u32string &extra) {
     ImGuiIO &io = ImGui::GetIO();
     if (fs::exists(font)) {
         // Latin-1 and the punctuation the game's text and these pages use (… ™ “ ” – ’ ›).
         static const ImWchar ranges[] = {0x0020, 0x00FF, 0x0152, 0x0153, 0x2010, 0x203A, 0x2122, 0x2122, 0};
         io.Fonts->AddFontFromFileTTF(font.string().c_str(), std::floor(18.f * scale), nullptr, ranges);
+        static std::vector<ImWchar> japanese;  // ImGui keeps the pointer until the atlas is built
+        const fs::path other = extra.empty() ? fs::path() : japanese_font();
+        if (!other.empty()) {
+            for (const char32_t c : extra)
+                if (c >= 0x2460u && c <= 0xFFEFu) japanese.insert(japanese.end(), {static_cast<ImWchar>(c), static_cast<ImWchar>(c)});
+            if (!japanese.empty()) {
+                japanese.push_back(0);
+                ImFontConfig merge;
+                merge.MergeMode = true;
+                io.Fonts->AddFontFromFileTTF(other.string().c_str(), std::floor(18.f * scale), &merge, japanese.data());
+            }
+        }
         title_font = io.Fonts->AddFontFromFileTTF(font.string().c_str(), std::floor(44.f * scale));
         step_font = io.Fonts->AddFontFromFileTTF(font.string().c_str(), std::floor(24.f * scale));
         reading_font = io.Fonts->AddFontFromFileTTF(font.string().c_str(), std::floor(20.f * scale), nullptr, ranges);
@@ -421,7 +464,7 @@ private:
     std::pair<int, int> text_line_{-1, -1};  // book, line
     // The Unused room: what the US disc carries but never shows.
     void unused_page();
-    bool unused_open_{}, unused_read_{};
+    bool unused_open_{}, unused_read_{}, shot_leftovers_{};
     struct SharedProgram {
         int number{};
         std::string title, id, version, region;
@@ -433,6 +476,12 @@ private:
     std::optional<Image> unused_logo_;
     SDL_Texture *unused_logo_texture_{};
     std::string unused_japanese_;
+    std::vector<ProgramText> program_text_;
+    bool program_text_read_{};
+    int leftover_kind_{};
+    char leftover_filter_[128]{};
+    std::string leftover_message_;
+    void unused_leftovers_tab();
     // The History page (history.hpp): the game's story, in chapters.
     void history_page();
     void history_paragraph(const char *text, float width);
@@ -532,7 +581,14 @@ bool Window::open() {
     ImGui::CreateContext();
     ImGui::GetIO().IniFilename = nullptr;
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
-    style(scale_, where_.share / "Roboto-Medium.ttf");
+    // The program's Japanese lines (Unused) need their characters in the font.
+    program_text_read_ = true;
+    program_text_ = read_program_text(where_.eboot());
+    std::u32string japanese;
+    for (const ProgramText &line : program_text_)
+        for (const char32_t c : utf32(line.text))
+            if (c >= 0x2460u) japanese += c;  // Japanese, and the circled c before 2006
+    style(scale_, where_.share / "Roboto-Medium.ttf", japanese);
     ImGui_ImplSDL2_InitForSDLRenderer(window_, renderer_);
     ImGui_ImplSDLRenderer2_Init(renderer_);
     opened_at_ = SDL_GetTicks64();
@@ -827,7 +883,7 @@ void Window::load_media() {
         } catch (const std::exception &e) {
             std::cerr << "[media] " << e.what() << std::endl;
         }
-        if (fs::exists(folder / "SND0.AT3")) tracks_.insert(tracks_.begin(), MusicTrack{-1, "PSP menu theme"});
+        if (fs::exists(folder / "SND0.AT3")) tracks_.insert(tracks_.begin(), MusicTrack{-1, "PSP menu theme", ""});
         track_ = 0u;
         shuffle_ = wanted == "shuffle" && tracks_.size() > 1u;
         if (shuffle_) track_ = random_track();
@@ -1913,7 +1969,9 @@ void Window::sound_page() {
     for (std::size_t i = 0; i < sounds_.size(); ++i) {
         const SoundEntry &entry = sounds_[i];
         if ((sound_group_ == 1 && !entry.music) || (sound_group_ == 2 && entry.music)) continue;
-        if (!filter.empty() && lower_text(entry.name).find(filter) == std::string::npos) continue;
+        if (!filter.empty() && lower_text(entry.name).find(filter) == std::string::npos &&
+            lower_text(entry.code).find(filter) == std::string::npos)
+            continue;
         shown.push_back(i);
     }
     const auto at = std::find(shown.begin(), shown.end(), sound_index_);
@@ -1965,7 +2023,9 @@ void Window::sound_page() {
         if (step_font != nullptr) ImGui::PushFont(step_font);
         ImGui::TextUnformatted(entry.name.c_str());
         if (step_font != nullptr) ImGui::PopFont();
-        if (entry.music) ImGui::TextDisabled("Music  ·  ATRAC3plus, stereo  ·  archive file %d", entry.number);
+        if (entry.music)
+            ImGui::TextDisabled("Music  ·  ATRAC3plus, stereo  ·  archive file %d%s%s", entry.number,
+                                entry.code.empty() ? "" : "  ·  the program calls it ", entry.code.c_str());
         else ImGui::TextDisabled("Sound effect  ·  %.1f seconds, %u Hz, mono (PSP ADPCM)", entry.seconds, entry.rate);
         const float progress = sound_playing_ && sound_frames_ != 0u && mixer_
             ? std::min(1.f, static_cast<float>(mixer_->movie_played()) / static_cast<float>(sound_frames_)) : 0.f;
@@ -2302,6 +2362,19 @@ void Window::unused_page() {
     ImGui::TextUnformatted("Unused");
     if (step_font != nullptr) ImGui::PopFont();
     ImGui::TextDisabled("What the North American disc carries but never shows.");
+    if (!ImGui::BeginTabBar("unused")) {
+        ImGui::End();
+        return;
+    }
+    if (!ImGui::BeginTabItem("Discoveries")) {
+        if (ImGui::BeginTabItem("Program's text", nullptr, shot_leftovers_ ? ImGuiTabItemFlags_SetSelected : 0)) {
+            unused_leftovers_tab();
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+        ImGui::End();
+        return;
+    }
     ImGui::BeginChild("rooms");
     const float width = ImGui::GetContentRegionAvail().x;
     ImGui::PushTextWrapPos(width - 8 * scale_);
@@ -2362,7 +2435,73 @@ void Window::unused_page() {
     ImGui::TextDisabled("%s", runs.c_str());
     ImGui::PopTextWrapPos();
     ImGui::EndChild();
+    ImGui::EndTabItem();
+    // Selected for a screenshot: drawn, and so chosen, from the next frame on.
+    if (ImGui::BeginTabItem("Program's text", nullptr, shot_leftovers_ ? ImGuiTabItemFlags_SetSelected : 0)) ImGui::EndTabItem();
+    ImGui::EndTabBar();
     ImGui::End();
+}
+
+void Window::unused_leftovers_tab() {
+    if (!program_text_read_) {
+        program_text_read_ = true;
+        program_text_ = read_program_text(where_.eboot());
+    }
+    if (program_text_.empty()) {
+        ImGui::TextWrapped("This needs the game's decrypted program (EBOOT), which you give the launcher before building "
+                           "the game.");
+        return;
+    }
+    ImGui::SetNextItemWidth(260 * scale_);
+    std::string kinds = "Everything";
+    kinds += '\0';
+    for (const char *kind : kProgramTextKinds) kinds += std::string(kind) + '\0';
+    ImGui::Combo("##kind", &leftover_kind_, kinds.c_str());
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(240 * scale_);
+    ImGui::InputTextWithHint("##find", "Search", leftover_filter_, sizeof(leftover_filter_));
+    const std::string filter = lower_text(leftover_filter_);
+    std::vector<const ProgramText *> shown;
+    for (const ProgramText &line : program_text_) {
+        if (leftover_kind_ != 0 && static_cast<int>(line.kind) != leftover_kind_ - 1) continue;
+        if (!filter.empty() && lower_text(line.text).find(filter) == std::string::npos) continue;
+        shown.push_back(&line);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Save as text")) {
+        std::string text;
+        for (const ProgramText *line : shown) text += line->text + "\n";
+        const fs::path file = where_.data / "exports" / "unused" / "program text.txt";
+        leftover_message_ = write_bytes(file, reinterpret_cast<const std::uint8_t *>(text.data()), text.size())
+            ? "Saved " + file.string() : "Could not write " + file.string();
+    }
+    ImGui::PushTextWrapPos(0.f);
+    ImGui::TextDisabled("%zu line%s of text from the game's program: error messages for its developers, the paths of "
+                        "their source files (the American game was built from a folder called \"eu\"), the names of its "
+                        "parts and its music, and the messages for the player, the original Japanese ones among them.",
+                        shown.size(), shown.size() == 1u ? "" : "s");
+    if (!leftover_message_.empty()) ImGui::TextDisabled("%s", leftover_message_.c_str());
+    ImGui::PopTextWrapPos();
+    ImGui::BeginChild("lines", {0, 0}, ImGuiChildFlags_Borders);
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(shown.size()));
+    while (clipper.Step())
+        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+            const ProgramText &line = *shown[static_cast<std::size_t>(i)];
+            std::string one = line.text;  // a line each, the breaks shown as such
+            for (std::size_t at; (at = one.find("\r\n")) != std::string::npos;) one.replace(at, 2, " / ");
+            for (std::size_t at; (at = one.find('\n')) != std::string::npos;) one.replace(at, 1, " / ");
+            ImGui::TextUnformatted(one.c_str());
+            if (ImGui::IsItemHovered()) {
+                ImGui::BeginTooltip();
+                ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.f);
+                ImGui::TextDisabled("%s", kProgramTextKinds[static_cast<int>(line.kind)]);
+                ImGui::TextUnformatted(line.text.c_str());
+                ImGui::PopTextWrapPos();
+                ImGui::EndTooltip();
+            }
+        }
+    ImGui::EndChild();
 }
 
 // ---- Your collection (collection.hpp)
@@ -2901,6 +3040,14 @@ int Window::run() {
     if (std::getenv("CYBORGKITTY_SHOT_MUSEUM") != nullptr) museum_open_ = true;
     if (std::getenv("CYBORGKITTY_SHOT_SOUNDS") != nullptr) sounds_open_ = true;
     if (std::getenv("CYBORGKITTY_SHOT_UNUSED") != nullptr) unused_open_ = true;
+    if (const char *text = std::getenv("CYBORGKITTY_SHOT_LEFTOVERS")) {
+        unused_open_ = shot_leftovers_ = true;
+        std::snprintf(leftover_filter_, sizeof leftover_filter_, "%s", text);
+        if (std::strlen(text) == 1u && std::isdigit(static_cast<unsigned char>(text[0]))) {
+            leftover_kind_ = text[0] - '0';
+            leftover_filter_[0] = '\0';
+        }
+    }
     // CYBORGKITTY_SHOT_TEXT=<search>: the Text room, searching, on the first line found.
     if (const char *search = std::getenv("CYBORGKITTY_SHOT_TEXT")) {
         texts_open_ = true;

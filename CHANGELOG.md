@@ -10,6 +10,13 @@ From 0.80.2 down, the entries are Ocean Crab's, the project Cyborg Kitty is fork
 - `CyborgKitty --extract <folder>` also saves every model and level for Blender (.glb), the sound effects (WAV) and the
   text.
 
+- **Windows**: `packaging/windows/build.sh` makes `CyborgKitty-Setup.exe` and a zip again (it still built Ocean Crab).
+  Tried under Wine: it installs, compiles the game with its own compiler and plays it.
+- The music has its real names, from the game's own list (Floor 3, Mid-boss, Credits, the first Rengoku's tracks...);
+  Sounds shows the program's name for each (BGM_BOSS) and finds it by it.
+- Unused › **Program's text**: the 782 lines left in the game's program, by kind: messages for the developers, the
+  paths of their source files, the names of its parts, the messages for the player, and the original Japanese ones.
+
 ### Fixed
 - Exported models whose bones have non-English names were not valid glTF files (Blender refused them).
 

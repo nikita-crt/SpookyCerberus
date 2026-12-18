@@ -1,5 +1,7 @@
 #include "catalog.hpp"
 
+#include <algorithm>
+
 #include <cstdio>
 #include <map>
 #include <vector>
@@ -68,19 +70,56 @@ std::vector<MovieFolder> find_movies(const GameArchive &archive) {
     return folders;
 }
 
+namespace {
+
+// The program's music list (a table of name and archive file pairs in the EBOOT), in its order, with a title for each.
+struct NamedTrack {
+    int number;
+    const char *code, *title;
+};
+constexpr NamedTrack kNamedTracks[] = {
+    {13, "BGM_HK_OPEN", "Title theme"},
+    {131, "BGM_0F", "Floor 0"},          {132, "BGM_1F", "Floor 1"},
+    {133, "BGM_2F", "Floor 2"},          {134, "BGM_3F", "Floor 3"},
+    {135, "BGM_4F", "Floor 4"},          {136, "BGM_5F", "Floor 5"},
+    {137, "BGM_6F", "Floor 6"},          {138, "BGM_7F", "Floor 7"},
+    {139, "BGM_8F", "Floor 8"},          {154, "BGM_HK_8F", "Floor 8, another version"},
+    {140, "BGM_MIDBOSS", "Mid-boss"},    {141, "BGM_BOSS", "Boss"},
+    {142, "BGM_GOD", "God"},             {143, "BGM_PRE_BOSS", "Before a boss"},
+    {144, "BGM_POST_BOSS", "After a boss"},
+    {145, "BGM_PRE_GOD", "Before a god"},
+    {146, "BGM_POST_GOD", "After a god"},
+    {147, "BGM_PRE_LASTBOSS", "Before the last boss"},
+    {148, "BGM_POST_LASTBOSS", "After the last boss"},
+    {149, "BGM_OLD_BOSS", "Old boss theme"},
+    {150, "BGM_STAFFROLL", "Credits"},
+    {151, "BGM_BEATRICE1", "Beatrice 1"}, {152, "BGM_BEATRICE2", "Beatrice 2"},
+    {153, "BGM_BEATRICE3", "Beatrice 3"},
+    {130, "BGM_VS_1", "Versus"},
+    {155, "BGM_BGM_R1_MAIN_01", "R1 main 1"},     {156, "BGM_BGM_R1_MAIN_02", "R1 main 2"},
+    {157, "BGM_BGM_R1_MAIN_03", "R1 main 3"},     {158, "BGM_BGM_R1_MAIN_04", "R1 main 4"},
+    {159, "BGM_BGM_R1_BATTLE_01", "R1 battle 1"}, {160, "BGM_BGM_R1_BATTLE_02", "R1 battle 2"},
+    {161, "BGM_BGM_R1_BATTLE_03", "R1 battle 3"}, {162, "BGM_BGM_R1_BATTLE_04", "R1 battle 4"},
+    {163, "BGM_BGM_R1_BATTLE_05", "R1 battle 5"}, {164, "BGM_BGM_R1_BATTLE_06", "R1 battle 6"},
+    {165, "BGM_BGM_R1_EVENT_01", "R1 event 1"},   {166, "BGM_BGM_R1_EVENT_02", "R1 event 2"},
+    {167, "BGM_BGM_R1_EVENT_03", "R1 event 3"},   {168, "BGM_BGM_R1_EVENT_04", "R1 event 4"},
+    {169, "BGM_BGM_R1_EVENT_05", "R1 event 5"},   {170, "BGM_BGM_R1_EVENT_06", "R1 event 6"},
+    {171, "BGM_BGM_R1_EVENT_07", "R1 event 7"},   {172, "BGM_BGM_R1_EVENT_08", "R1 event 8"},
+};
+
+}  // namespace
+
 std::vector<MusicTrack> find_music(const GameArchive &archive) {
     std::vector<MusicTrack> tracks;
-    int count = 0;
+    std::vector<bool> named;
+    for (const NamedTrack &known : kNamedTracks)
+        if (const ArchiveEntry *entry = archive.find(known.number); entry != nullptr && entry->is("RIFF"))
+            tracks.push_back({known.number, known.title, known.code});
+    // Any other music on the disc, by its number.
     for (const ArchiveEntry &entry : archive.entries()) {
         if (!entry.is("RIFF")) continue;
-        // Entry 13 is what the title screen plays (979,096 samples, as the game's log shows).
-        if (entry.number == 13) {
-            tracks.insert(tracks.begin(), {entry.number, "Title theme"});
-            continue;
-        }
-        char title[24];
-        std::snprintf(title, sizeof title, "Track %02d", ++count);
-        tracks.push_back({entry.number, title});
+        if (std::any_of(tracks.begin(), tracks.end(), [&](const MusicTrack &t) { return t.number == entry.number; })) continue;
+        tracks.push_back({entry.number, "Unnamed track (" + std::to_string(entry.number) + ")", ""});
     }
     return tracks;
 }

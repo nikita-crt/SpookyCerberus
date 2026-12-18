@@ -169,6 +169,18 @@ File 16: 119 sound effects, VAG (Sony's ADPCM) one after another, each with its 
 at +0x0C, rate at +0x10, file name at +0x20, cut to 16 characters: `001_decision.wav`). The music: the 44 RIFF files
 (ATRAC3plus).
 
+The program names every track: a table of 44 pairs (u32 `0x0064nnnn`, whose low half is the archive file, then the
+address of the name) at file offset `0x11D554` of the decrypted EBOOT, names at `0x1157D0` on. 13 is `BGM_HK_OPEN`
+(the title), 131–139 `BGM_0F`–`BGM_8F`, 140–153 the bosses' (`MIDBOSS`, `BOSS`, `GOD`, `PRE_`/`POST_` of each,
+`OLD_BOSS`), the credits (`STAFFROLL`) and `BEATRICE1–3`, 154 `BGM_HK_8F`, 130 `BGM_VS_1`, and 155–172
+`BGM_BGM_R1_MAIN_01–04`, `_BATTLE_01–06`, `_EVENT_01–08` ("R1": most likely the first Rengoku's music).
+
+## The program's text
+
+The EBOOT's strings are UTF-8: error messages, 54 source paths (`h:/PRJ/Ren592/eu/src/...`: the American build came
+from a folder called `eu`), the module and music names, the messages for the player in English, French, German,
+Italian and Spanish, and five in Japanese (the original's, `煉獄弐の実行に問題が発生しました。`).
+
 ## Game Sharing
 
 Files 68 and 69 are PBP files, the programs a PSP sends to a friend's (Game Sharing): ULUS10127 v1.02 and the
