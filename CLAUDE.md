@@ -29,6 +29,18 @@ cmake --build out/kitty -j$(nproc)
     --game-dir profiles/rengoku2/original
 ```
 
+### Launcher (CyborgKitty)
+
+`profiles/rengoku2/launcher/` (`-DRENGOKU_LAUNCHER=ON`), adaptado del de Ocean Crab: elegir la ISO (copia el DLC
+`ULUS10127_DATA0000` si está junto a ella), el EBOOT descifrado, compilar el juego como `.so` y Jugar; fondo PIC1,
+ícono ICON0, History (`launcher/history.cpp`, del documento de investigación, en inglés) y actualizaciones (releases de
+`santiagoarce-rgb/CyborgKitty`, versión `CYBORGKITTY_VERSION` en `launcher/CMakeLists.txt`). Sin los visores de
+SpongeBob. Datos en `~/.local/share/cyborgkitty` (`game/`, `build/`, `memstick/`, que el launcher pasa como
+`PSPRECOMP_MEMORY_STICK`). AppImage: `packaging/appimage/build.sh out/appimage`. Probar sin tocar datos:
+`CYBORGKITTY_DATA=<carpeta>`, `CyborgKitty --disc <iso> --eboot <elf> --build --play`, capturas con
+`CYBORGKITTY_SHOT=<bmp>` (`CYBORGKITTY_SHOT_HISTORY=<capítulo>`, `CYBORGKITTY_SHOT_EBOOT_HELP=1`), con
+`SDL_VIDEODRIVER=offscreen`.
+
 ## Datos del juego
 
 - ISO del usuario: `/mnt/BIG_GAMES/ROMS/PSP/rengoku 2 + dlcs/` (v1.02, SHA-1 `634131fc…`); DLC en `*_DATA0000`

@@ -14,7 +14,7 @@ The game's MIPS code is translated to C++ ahead of time and compiled for your CP
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Built on Ocean Crab](https://img.shields.io/badge/built%20on-Ocean%20Crab-e8453c)](https://github.com/santiagoarce-rgb/OceanCrab)
 
-[Status](#status) · [How it works](#how-it-works) · [Getting started](#getting-started) · [Roadmap](#roadmap) · [Credits](#credits)
+[Status](#status) · [Play it](#play-it) · [How it works](#how-it-works) · [Building from source](#building-from-source) · [Roadmap](#roadmap) · [Credits](#credits)
 
 </div>
 
@@ -59,6 +59,33 @@ Ocean Crab itself is untouched. Everything specific to Rengoku II lives here, in
 | Screen-copy glow effect (textures read from inside the screen) | ✅ |
 | Fonts (`sceLibFont`), saving, the rest of the game, DLC | 🔜 |
 
+## Play it
+
+> Linux (x86-64, glibc 2.35 or newer: Ubuntu 22.04 and later) only for now. Early days: the game reaches its first level, but saving, fonts and the rest of the
+> game are still missing.
+
+1. Download **`CyborgKitty-x86_64.AppImage`** from the [latest release](https://github.com/santiagoarce-rgb/CyborgKitty/releases/latest),
+   make it executable (`chmod +x CyborgKitty-x86_64.AppImage`) and open it.
+2. **Choose your game**: the `.iso` of your own Rengoku II, USA version (`ULUS-10127`). If the DLC folder
+   (`ULUS10127_DATA0000`) sits next to the `.iso`, it comes along.
+3. **Give it the decrypted EBOOT** (see below). The launcher finds PPSSPP's copy by itself.
+4. **Build**: your game is translated and compiled for your computer, once (about a minute on a 16-thread CPU; the
+   AppImage brings its own compiler).
+5. **Play**. In the game, F1 opens the settings. The launcher also has a **History** page: how the game was made,
+   its debt to Dante's Purgatory, and how it was received.
+
+Everything goes to `~/.local/share/cyborgkitty` (the game's files, the compiled game and the memory stick).
+
+### Getting the decrypted EBOOT
+
+The EBOOT is the game's program. On the disc it is encrypted; the [PPSSPP](https://www.ppsspp.org/download/)
+emulator can save a decrypted copy. You only do this once.
+
+1. Open PPSSPP, go to **Settings > Tools > Developer tools** and tick **Dump decrypted EBOOT.BIN on game boot**.
+2. Start your `.iso` in PPSSPP and wait until the first screen (the Konami logo is enough). Close PPSSPP.
+3. In Cyborg Kitty, press **Look again**. PPSSPP saved it as `ULUS10127.BIN` under `PSP/SYSTEM/DUMP` in its memory
+   stick folder; if the launcher does not find it there, press **Choose file** and pick it.
+
 ## How it works
 
 ```
@@ -72,7 +99,7 @@ The PSP's Allegrex CPU code becomes ordinary C++. When the game calls the PSP op
 instead ("high-level emulation"). For example, it opens files from your extracted disc and draws the GE command
 lists with Vulkan.
 
-## Getting started
+## Building from source
 
 > Linux only for now. You need the same tools as Ocean Crab: CMake 3.20+, Ninja, a C++20 compiler, Vulkan, SDL2 and
 > `glslangValidator`.
@@ -118,8 +145,10 @@ The first build of the generated code takes about 4 minutes on a 16-thread CPU.
     --eboot profiles/rengoku2/original/ULUS10127_EBOOT.ELF --game-dir profiles/rengoku2/original
 ```
 
-Saves go to `~/.local/share/oceancrab/rengoku2-memstick`, apart from Ocean Crab's. The F1 menu (graphics, audio,
-controls) comes from Ocean Crab.
+Run this way, saves go to `~/.local/share/oceancrab/rengoku2-memstick`, apart from Ocean Crab's (the launcher uses
+its own folder). The F1 menu (graphics, audio, controls) comes from Ocean Crab.
+
+To build the launcher and the AppImage yourself: `packaging/appimage/build.sh out/appimage`.
 
 ## Roadmap
 
