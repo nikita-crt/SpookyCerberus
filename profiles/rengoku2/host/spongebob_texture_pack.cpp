@@ -43,11 +43,11 @@ fs::path data_folder(const char *variable, const char *leaf) {
     const auto has_text = [](const char *text) { return text != nullptr && *text != '\0'; };
     if (const char *path = std::getenv(variable); has_text(path)) return path;
 #ifdef _WIN32
-    if (const char *data = std::getenv("LOCALAPPDATA"); has_text(data)) return fs::path(data) / "OceanCrab" / "mods" / leaf;
+    if (const char *data = std::getenv("LOCALAPPDATA"); has_text(data)) return fs::path(data) / "CyborgKitty" / "mods" / leaf;
 #endif
-    if (const char *data = std::getenv("XDG_DATA_HOME"); has_text(data)) return fs::path(data) / "oceancrab" / "mods" / leaf;
+    if (const char *data = std::getenv("XDG_DATA_HOME"); has_text(data)) return fs::path(data) / "cyborgkitty" / "mods" / leaf;
     if (const char *home = std::getenv("HOME"); has_text(home))
-        return fs::path(home) / ".local" / "share" / "oceancrab" / "mods" / leaf;
+        return fs::path(home) / ".local" / "share" / "cyborgkitty" / "mods" / leaf;
     return fs::path("mods") / leaf;
 }
 

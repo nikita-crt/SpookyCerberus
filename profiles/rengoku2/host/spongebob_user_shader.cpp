@@ -300,10 +300,10 @@ fs::path user_shader_folder() {
     fs::path folder;
     if (const char *path = std::getenv("PSPRECOMP_SHADERS"); has_text(path)) folder = path;
 #ifdef _WIN32
-    else if (const char *data = std::getenv("LOCALAPPDATA"); has_text(data)) folder = fs::path(data) / "OceanCrab" / "shaders";
+    else if (const char *data = std::getenv("LOCALAPPDATA"); has_text(data)) folder = fs::path(data) / "CyborgKitty" / "shaders";
 #endif
-    else if (const char *data = std::getenv("XDG_DATA_HOME"); has_text(data)) folder = fs::path(data) / "oceancrab" / "shaders";
-    else if (const char *home = std::getenv("HOME"); has_text(home)) folder = fs::path(home) / ".local" / "share" / "oceancrab" / "shaders";
+    else if (const char *data = std::getenv("XDG_DATA_HOME"); has_text(data)) folder = fs::path(data) / "cyborgkitty" / "shaders";
+    else if (const char *home = std::getenv("HOME"); has_text(home)) folder = fs::path(home) / ".local" / "share" / "cyborgkitty" / "shaders";
     else folder = "shaders";
     static bool checked = false;
     if (!checked) {

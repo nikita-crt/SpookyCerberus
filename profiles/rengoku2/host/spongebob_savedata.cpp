@@ -100,11 +100,11 @@ fs::path find_memory_stick() {
         if (has_text(std::getenv(name))) return {};
     }
 #ifdef _WIN32
-    if (const char *data = std::getenv("LOCALAPPDATA"); has_text(data)) return fs::path(data) / "OceanCrab" / "rengoku2-memstick";
+    if (const char *data = std::getenv("LOCALAPPDATA"); has_text(data)) return fs::path(data) / "CyborgKitty" / "memstick";
 #endif
-    if (const char *data = std::getenv("XDG_DATA_HOME"); has_text(data)) return fs::path(data) / "oceancrab" / "rengoku2-memstick";
+    if (const char *data = std::getenv("XDG_DATA_HOME"); has_text(data)) return fs::path(data) / "cyborgkitty" / "memstick";
     if (const char *home = std::getenv("HOME"); has_text(home))
-        return fs::path(home) / ".local" / "share" / "oceancrab" / "rengoku2-memstick";
+        return fs::path(home) / ".local" / "share" / "cyborgkitty" / "memstick";
     return {};
 }
 
