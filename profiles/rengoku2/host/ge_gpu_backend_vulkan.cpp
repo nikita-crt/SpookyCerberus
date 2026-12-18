@@ -739,6 +739,30 @@ Target *find_target(VulkanState &s, std::uint32_t address) {
     return found == s.targets.end() ? nullptr : &found->second;
 }
 
+// The render target a texture reads from, and where in it the texture starts.
+// A texture can start inside a target: Rengoku II copies the screen in
+// 32-pixel columns (texture address = screen + column * bytes per pixel).
+struct TextureInTarget {
+    Target *target{};
+    float x{}, y{};  // texel offset of the texture's origin inside the target
+};
+
+TextureInTarget find_texture_target(VulkanState &s, const GeGpuDrawDescriptor &draw) {
+    if (!draw.texture_enabled || (draw.texture_address & 0x0F000000u) != 0x04000000u) return {};
+    const std::uint32_t address = draw.texture_address & 0x001FFFF0u;
+    if (Target *exact = find_target(s, address)) return {exact, 0.0f, 0.0f};
+    const std::uint32_t bytes = draw.texture_format == 3u ? 4u : draw.texture_format <= 2u ? 2u : 0u;
+    const std::uint32_t stride = draw.texture_buffer_width != 0u ? draw.texture_buffer_width : draw.texture_width;
+    if (bytes == 0u || stride == 0u) return {};
+    for (auto &[start, target] : s.targets) {
+        if (address <= start) continue;
+        const std::uint32_t pixel = (address - start) / bytes;
+        if (pixel / stride >= target.logical_height) continue;
+        return {&target, static_cast<float>(pixel % stride), static_cast<float>(pixel / stride)};
+    }
+    return {};
+}
+
 bool ensure_target(VulkanState &s, std::uint32_t address, std::string &error) {
     address &= 0x001FFFF0u;
     if (find_target(s, address) != nullptr) return true;
@@ -3603,7 +3627,7 @@ bool ge_gpu_backend_texture_needed(const GeGpuDrawDescriptor &draw) noexcept {
     std::lock_guard<std::recursive_mutex> guard(s.mutex);
     if (!s.enabled || !draw.texture_enabled || draw.texture_format > 10u ||
         draw.texture_width == 0u || draw.texture_height == 0u) return false;
-    if (find_target(s, draw.texture_address) != nullptr) {
+    if (find_texture_target(s, draw).target != nullptr) {
         ++s.report.texture_cache_hits;
         return false;
     }
@@ -3635,7 +3659,7 @@ bool ge_gpu_backend_texture_signature_needed(const GeGpuDrawDescriptor &draw) no
     std::lock_guard<std::recursive_mutex> guard(s.mutex);
     if (!s.enabled || !draw.texture_enabled || draw.texture_width == 0u || draw.texture_height == 0u)
         return false;
-    if (find_target(s, draw.texture_address) != nullptr) return false;
+    if (find_texture_target(s, draw).target != nullptr) return false;
     const auto found = s.textures.find(texture_key(draw));
     return found == s.textures.end() || found->second.signature_epoch != s.frame_epoch;
 }
@@ -3643,7 +3667,7 @@ bool ge_gpu_backend_texture_signature_needed(const GeGpuDrawDescriptor &draw) no
 bool ge_gpu_backend_is_framebuffer_feedback_texture(const GeGpuDrawDescriptor &draw) noexcept {
     VulkanState &s = state();
     std::lock_guard<std::recursive_mutex> guard(s.mutex);
-    return s.enabled && draw.texture_enabled && find_target(s, draw.texture_address) != nullptr;
+    return s.enabled && draw.texture_enabled && find_texture_target(s, draw).target != nullptr;
 }
 
 GeGpuWidescreenHud ge_gpu_backend_widescreen_hud(const GeGpuDrawDescriptor &draw) noexcept {
@@ -3671,7 +3695,7 @@ bool ge_gpu_backend_texture_available(const GeGpuDrawDescriptor &draw) noexcept 
     VulkanState &s = state();
     std::lock_guard<std::recursive_mutex> guard(s.mutex);
     if (!s.enabled || !draw.texture_enabled) return false;
-    if (find_target(s, draw.texture_address) != nullptr) return true;
+    if (find_texture_target(s, draw).target != nullptr) return true;
     const auto found = s.textures.find(texture_key(draw));
     if (found == s.textures.end() || found->second.gpu.image == VK_NULL_HANDLE) return false;
     if (found->second.pack_generation != texture_pack_generation()) return false;  // the pack changed
@@ -3733,9 +3757,14 @@ void ge_gpu_backend_accumulate_color_triangles(const GeGpuDrawDescriptor &draw,
     }
     const bool sampled = draw.texture_enabled && ge_gpu_backend_texture_available(draw);
     const std::uint32_t first = static_cast<std::uint32_t>(s.vertices.size());
+    const TextureInTarget in_target = find_texture_target(s, draw);
     for (const GeGpuVertex &source : triangle_vertices) {
         UploadVertex vertex = make_upload_vertex(source);
-        if (sampled && draw.texture_width != 0u && draw.texture_height != 0u) {
+        if (sampled && in_target.target != nullptr) {
+            // A render target covers its logical size: place the texture's texels in it.
+            vertex.u = (vertex.u + in_target.x) / static_cast<float>(std::max(1u, in_target.target->logical_width));
+            vertex.v = (vertex.v + in_target.y) / static_cast<float>(std::max(1u, in_target.target->logical_height));
+        } else if (sampled && draw.texture_width != 0u && draw.texture_height != 0u) {
             vertex.u /= static_cast<float>(draw.texture_width);
             vertex.v /= static_cast<float>(draw.texture_height);
         }
@@ -3745,8 +3774,8 @@ void ge_gpu_backend_accumulate_color_triangles(const GeGpuDrawDescriptor &draw,
     batch.draw = draw;
     batch.first_vertex = first;
     batch.vertex_count = static_cast<std::uint32_t>(triangle_vertices.size());
-    batch.feedback_address = draw.texture_address & 0x001FFFF0u;
-    batch.framebuffer_feedback = draw.texture_enabled && find_target(s, batch.feedback_address) != nullptr;
+    batch.feedback_address = in_target.target != nullptr ? in_target.target->address : draw.texture_address & 0x001FFFF0u;
+    batch.framebuffer_feedback = in_target.target != nullptr;
     s.batches.push_back(batch);
     ++s.report.game_draw_calls;
     s.report.game_triangles += triangle_vertices.size() / 3u;
