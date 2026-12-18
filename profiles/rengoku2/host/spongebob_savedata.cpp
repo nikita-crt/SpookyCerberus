@@ -33,6 +33,7 @@ constexpr std::uint32_t kResult = 0x1Cu;
 constexpr std::uint32_t kMode = 0x30u;
 constexpr std::uint32_t kGameName = 0x3Cu;  // char[13]
 constexpr std::uint32_t kSaveName = 0x4Cu;  // char[20]
+constexpr std::uint32_t kSaveNameList = 0x60u;  // pointer to char[20] entries, ended by an empty one
 constexpr std::uint32_t kFileName = 0x64u;  // char[13]
 constexpr std::uint32_t kDataBuf = 0x74u;
 constexpr std::uint32_t kDataBufSize = 0x78u;
@@ -235,8 +236,37 @@ std::uint32_t sizes(GuestMemory &memory, std::uint32_t parameters) {
     return 0u;
 }
 
+// LISTLOAD / LISTSAVE: on the PSP the player picks a save from the game's list
+// (saveNameList) and the dialog writes the choice into saveName. Here the choice
+// is made without asking: the save the game names, else for loading the first
+// one that exists and for saving the first free one (or the first, to overwrite).
+void choose_from_list(GuestMemory &memory, std::uint32_t parameters, bool loading) {
+    const std::string named = read_field(memory, parameters + kSaveName, 20u);
+    if (!named.empty() && named != "<>") return;
+    const std::uint32_t list = memory.load32(parameters + kSaveNameList);
+    if (list == 0u || !memory.contains(list, 20u)) return;
+    const std::string game = read_field(memory, parameters + kGameName, 13u);
+    const std::string file = read_field(memory, parameters + kFileName, 13u);
+    std::string chosen, first;
+    for (std::uint32_t entry = list; memory.contains(entry, 20u) && entry < list + 20u * 100u; entry += 20u) {
+        const std::string name = read_field(memory, entry, 20u);
+        if (name.empty()) break;
+        if (!safe_name(game + name)) continue;
+        if (first.empty()) first = name;
+        std::error_code error;
+        const fs::path folder = memory_stick_root() / "PSP" / "SAVEDATA" / (game + name);
+        const bool exists = file.empty() ? fs::is_directory(folder, error) : fs::exists(folder / file, error);
+        if (exists == loading) { chosen = name; break; }
+    }
+    if (chosen.empty()) chosen = first;
+    if (chosen.empty()) return;
+    memory.zero(parameters + kSaveName, 20u);
+    memory.copy_in(parameters + kSaveName, std::span(reinterpret_cast<const std::uint8_t *>(chosen.data()), chosen.size()));
+}
+
 std::uint32_t perform(GuestMemory &memory, std::uint32_t parameters) {
     const std::uint32_t mode = memory.load32(parameters + kMode);
+    if ((mode == 4u || mode == 5u) && !memory_stick_root().empty()) choose_from_list(memory, parameters, mode == 4u);
     std::uint32_t result = 0u;
     switch (mode) {
     case 0u: case 2u: case 4u: result = load(memory, parameters); break;   // AUTOLOAD, LOAD, LISTLOAD
