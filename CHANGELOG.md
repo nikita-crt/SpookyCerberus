@@ -2,6 +2,14 @@
 
 From 0.80.2 down, the entries are Ocean Crab's, the project Cyborg Kitty is forked from.
 
+## Unreleased (Cyborg Kitty)
+
+### Added
+- **Movies**: every movie in the game (21), from its archive: the story, the other languages and two trailers, with sound.
+- The story's movies play behind the launcher's main page, silent (Movies, bottom right, turns them off).
+- **Music**: the launcher plays the game's title theme, or any of its 44 tracks, or all of them shuffled.
+- `docs/formats/rengoku2.md`: the game's archive (`DATA000.BIN`, "MCD3"), its movies and its DLC folder.
+
 ## 0.0.1 (Cyborg Kitty)
 
 The first release: the launcher, adapted from Ocean Crab's.
