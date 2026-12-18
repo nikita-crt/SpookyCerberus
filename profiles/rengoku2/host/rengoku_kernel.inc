@@ -538,6 +538,7 @@ void register_rengoku_misc_hle(psprecomp::Runtime &rt) {
             std::uint8_t *dst = rt.memory().raw_pointer(ctx.gpr[4], ctx.gpr[6]);
             const std::uint8_t *src = rt.memory().raw_pointer(ctx.gpr[5], ctx.gpr[6]);
             if (dst != nullptr && src != nullptr && ctx.gpr[6] != 0u) std::memmove(dst, src, ctx.gpr[6]);
+            note_vram_copy(ctx.gpr[4], ctx.gpr[6]);  // movies copy their pictures into the framebuffer
             ctx.set_gpr(2, 0u);
         });
     // sceKernelLoadModule(path, flags, options): the Sony modules in USRDIR/DLL

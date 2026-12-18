@@ -1301,6 +1301,60 @@ struct DisplayState {
 
 DisplayState display_state{};
 
+// Movies: Rengoku II decodes each picture and copies it into the framebuffer with
+// sceDmacMemcpy, without the GE. The GPU renderer never sees such a frame, so the
+// window shows guest VRAM when the displayed framebuffer was copied into.
+struct VramCopy { std::uint32_t start, end; std::uint64_t present; };
+std::vector<VramCopy> recent_vram_copies;
+std::uint64_t vram_copy_presents = 0u;  // presents seen by display_copied_into
+
+void note_vram_copy(std::uint32_t address, std::uint32_t size) {
+    const std::uint32_t start = address & 0x0FFFFFFFu;
+    if (size < 0x8000u || start < 0x04000000u || start >= 0x04800000u) return;  // whole pictures in VRAM only
+    for (VramCopy &copy : recent_vram_copies)
+        if (copy.start == start) { copy.end = start + size; copy.present = vram_copy_presents; return; }
+    if (recent_vram_copies.size() < 16u) recent_vram_copies.push_back({start, start + size, vram_copy_presents});
+}
+
+// Whether the displayed framebuffer was copied into lately (the game copies into
+// the back buffer and shows it a vblank or two later). Old copies are forgotten,
+// so the GPU frames take over again when the movie ends.
+bool display_copied_into() {
+    ++vram_copy_presents;
+    std::erase_if(recent_vram_copies, [](const VramCopy &copy) { return copy.present + 8u < vram_copy_presents; });
+    const std::uint32_t fb = display_state.frame_buffer & 0x0FFFFFFFu;
+    const std::uint32_t bytes = display_state.buffer_width * (display_state.pixel_format == 3u ? 4u : 2u) *
+                                display_state.height;
+    for (const VramCopy &copy : recent_vram_copies)
+        if (copy.start < fb + bytes && fb < copy.end) return true;
+    return false;
+}
+
+// Guest VRAM of the displayed framebuffer as RGBA bytes.
+std::vector<std::byte> display_vram_rgba(psprecomp::Runtime &rt) {
+    const DisplayState &d = display_state;
+    const std::uint32_t bpp = d.pixel_format == 3u ? 4u : 2u;
+    const std::uint8_t *source = rt.memory().raw_pointer(d.frame_buffer, d.buffer_width * bpp * d.height);
+    std::vector<std::byte> rgba;
+    if (source == nullptr || d.width == 0u || d.height == 0u) return rgba;
+    rgba.resize(static_cast<std::size_t>(d.width) * d.height * 4u);
+    for (std::uint32_t y = 0; y < d.height; ++y)
+        for (std::uint32_t x = 0; x < d.width; ++x) {
+            const std::uint8_t *p = source + (static_cast<std::size_t>(y) * d.buffer_width + x) * bpp;
+            std::uint8_t r, g, b;
+            if (bpp == 4u) { r = p[0]; g = p[1]; b = p[2]; }
+            else {
+                const unsigned v = p[0] | (p[1] << 8u);
+                if (d.pixel_format == 0u) { r = (v & 31u) << 3u; g = ((v >> 5u) & 63u) << 2u; b = ((v >> 11u) & 31u) << 3u; }
+                else if (d.pixel_format == 1u) { r = (v & 31u) << 3u; g = ((v >> 5u) & 31u) << 3u; b = ((v >> 10u) & 31u) << 3u; }
+                else { r = (v & 15u) << 4u; g = ((v >> 4u) & 15u) << 4u; b = ((v >> 8u) & 15u) << 4u; }
+            }
+            std::byte *o = rgba.data() + (static_cast<std::size_t>(y) * d.width + x) * 4u;
+            o[0] = std::byte{r}; o[1] = std::byte{g}; o[2] = std::byte{b}; o[3] = std::byte{0xFF};
+        }
+    return rgba;
+}
+
 [[nodiscard]] std::uint64_t guest_time_us() {
     using namespace std::chrono;
     static const auto start = steady_clock::now();
@@ -2061,9 +2115,12 @@ void dump_frame_if_requested(std::span<const std::byte> rgba, std::uint32_t widt
         if (list.empty()) list = {1u, 40u, 80u, 120u, 160u, 190u, 400u, 800u, 1200u, 1600u};
         return list;
     }();
+    // The first frame shown at or after each target: when the game runs faster
+    // than the window (movies without pacing), some frame numbers are never shown.
+    static std::vector<bool> done(targets.size(), false);
     bool dump = false;
-    for (const std::uint64_t target : targets) {
-        if (frame_present_count == target) { dump = true; break; }
+    for (std::size_t i = 0u; i < targets.size(); ++i) {
+        if (!done[i] && frame_present_count >= targets[i]) { done[i] = true; dump = true; }
     }
     if (!dump || rgba.empty() || width == 0u || height == 0u) return;
     const std::string path = std::string(dir) + "/frame_" + std::to_string(frame_present_count) + ".ppm";
@@ -2092,6 +2149,16 @@ void present_display_frame(psprecomp::Runtime &rt) {
     if (skipped) {  // turbo: nothing was drawn, keep showing the last frame
         if (ge_gpu_backend_active()) (void)ge_gpu_backend_finish_color_frame(virtual_time_us / kVblankPeriodUs);
         return;
+    }
+    if (display_copied_into()) {  // a movie picture copied straight into VRAM
+        if (ge_gpu_backend_active()) (void)ge_gpu_backend_finish_color_frame(virtual_time_us / kVblankPeriodUs);
+        const std::vector<std::byte> rgba = display_vram_rgba(rt);
+        if (!rgba.empty()) {
+            dump_frame_if_requested(rgba, display_state.width, display_state.height);
+            ProfileScope scope(frame_profile.present_ns);
+            display_window_present_rgba(rgba, display_state.width, display_state.height);
+            return;
+        }
     }
     if (ge_gpu_backend_active()) {
         const std::uint64_t vblank = virtual_time_us / kVblankPeriodUs;
