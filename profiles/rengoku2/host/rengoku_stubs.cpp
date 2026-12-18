@@ -97,7 +97,8 @@ void tools_show(const std::string &) {}
 // The world scanner (SpongeBob's objects).
 std::string world_level_name() { return {}; }
 psprecomp::Runtime *world_runtime() noexcept { return nullptr; }
-std::uint64_t world_frame() noexcept { return 0u; }
+std::uint64_t presented_frame_count() noexcept;
+std::uint64_t world_frame() noexcept { return presented_frame_count(); }  // frames shown so far
 void world_dump_heap_blocks(psprecomp::GuestMemory &, const char *) {}
 void world_log_line(std::string) {}
 void world_log_set_capturing(bool) noexcept {}

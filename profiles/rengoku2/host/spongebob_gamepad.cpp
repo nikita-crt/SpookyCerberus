@@ -29,7 +29,7 @@ struct PspButton {
     std::uint32_t mask;
 };
 constexpr PspButton kButtons[kGamepadButtonCount] = {
-    {"cross", "Cross (jump)", kCross},   {"circle", "Circle", kCircle},      {"square", "Square (attack)", kSquare},
+    {"cross", "Cross", kCross},   {"circle", "Circle", kCircle},      {"square", "Square", kSquare},
     {"triangle", "Triangle", kTriangle}, {"l", "L", kL},                     {"r", "R", kR},
     {"start", "Start", kStart},          {"select", "Select", kSelect},      {"up", "D-pad up", kUp},
     {"down", "D-pad down", kDown},       {"left", "D-pad left", kLeft},      {"right", "D-pad right", kRight},
@@ -167,33 +167,8 @@ void gamepad_menu() {
     GamepadConfiguration &settings = spongebob_render_configuration_mutable().gamepad;
     ImGui::SeparatorText("Gamepad");
     if (display_window_gamepad_count() == 0) ImGui::TextDisabled("No gamepad connected.");
-    int rumble = settings.rumble;
-    ImGui::SetNextItemWidth(200.0f);
-    if (ImGui::SliderInt("Rumble", &rumble, 0, 100, rumble == 0 ? "Off" : "%d%%")) settings.rumble = rumble;
-    if (ImGui::IsItemDeactivatedAfterEdit()) {
-        save_spongebob_setting("Gamepad", "Rumble", std::to_string(settings.rumble));
-        display_window_rumble(1, 40000, 30000, 200u);  // a sample
-    }
-    ImGui::SetItemTooltip("When SpongeBob is hurt or loses a life, and a tap when he hits an enemy.");
-    ImGui::BeginDisabled(!display_window_pad_has_gyro() && !settings.gyro);
-    if (ImGui::Checkbox("Gyro camera", &settings.gyro))
-        save_spongebob_setting("Gamepad", "Gyro", settings.gyro ? "true" : "false");
-    ImGui::SetItemTooltip("Turn the controller to turn the camera (controllers with a gyroscope:\n"
-                          "DualShock 4, DualSense, Switch Pro...). Adds to the right stick.");
-    ImGui::BeginDisabled(!settings.gyro);
-    int speed = settings.gyro_speed;
-    ImGui::SetNextItemWidth(200.0f);
-    if (ImGui::SliderInt("Gyro speed", &speed, 10, 300, "%d%%")) settings.gyro_speed = speed;
-    if (ImGui::IsItemDeactivatedAfterEdit()) save_spongebob_setting("Gamepad", "GyroSpeed", std::to_string(settings.gyro_speed));
-    if (ImGui::Checkbox("Invert gyro up/down", &settings.gyro_invert_y))
-        save_spongebob_setting("Gamepad", "GyroInvertY", settings.gyro_invert_y ? "true" : "false");
-    ImGui::EndDisabled();
-    ImGui::EndDisabled();
-    if (!display_window_pad_has_gyro()) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("(no gyroscope on this controller)");
-    }
-
+    // Rumble and the gyro camera are left out: they followed SpongeBob's health and
+    // his right-stick camera (gamepad_tick, not called for Rengoku II).
     // Remapping: click a row, then press the gamepad button for it.
     if (g_capturing >= 0) {
         const int held = display_window_held_pad_button();

@@ -10,7 +10,7 @@ namespace spongebob {
 namespace {
 
 constexpr std::array<KeyActionInfo, kKeyActionCount> kActions{{
-    {"cross", "Cross (jump)", 0x004000u},
+    {"cross", "Cross", 0x004000u},
     {"circle", "Circle", 0x002000u},
     {"square", "Square", 0x008000u},
     {"triangle", "Triangle", 0x001000u},

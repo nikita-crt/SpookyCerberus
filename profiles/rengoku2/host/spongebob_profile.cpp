@@ -2692,7 +2692,10 @@ void register_display_hle(psprecomp::Runtime &rt) {
             display_state.buffer_width = ctx.gpr[5];
             display_state.pixel_format = ctx.gpr[6];
             if (!has_last_frame_buffer || framebuf != last_frame_buffer) {
-                if (has_last_frame_buffer) ++frame_present_count;  // a new buffer was presented
+                if (has_last_frame_buffer) {
+                    ++frame_present_count;  // a new buffer was presented
+                    photo_tick();           // photo mode's free camera (wall-clock time)
+                }
                 last_frame_buffer = framebuf;
                 has_last_frame_buffer = true;
             }

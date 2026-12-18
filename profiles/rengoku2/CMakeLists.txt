@@ -184,6 +184,9 @@ set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/host/spongebob_subtitles
 set_source_files_properties(host/spongebob_camera_stick.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 
 set(OCEANCRAB_VERSION "0.80.2")
+# Cyborg Kitty's own version lives in launcher/CMakeLists.txt; the F1 menu shows it too.
+file(STRINGS launcher/CMakeLists.txt _kitty_version_line REGEX "^set\\(CYBORGKITTY_VERSION ")
+string(REGEX REPLACE "^set\\(CYBORGKITTY_VERSION \"([^\"]*)\".*" "\\1" CYBORGKITTY_VERSION "${_kitty_version_line}")
 # Online co-op's room codes (server/rooms). Empty = the project's server; "off" = join by address only.
 set(OCEANCRAB_ROOM_SERVER "" CACHE STRING "Room server for online co-op codes (empty: the project's; off: none)")
 set(oceancrab_room_server "${OCEANCRAB_ROOM_SERVER}")
@@ -199,7 +202,7 @@ if(oceancrab_discord_app_id STREQUAL "off")
     set(oceancrab_discord_app_id "")
 endif()
 set_source_files_properties(host/spongebob_menu.cpp host/spongebob_coop.cpp host/spongebob_rooms.cpp host/spongebob_discord.cpp host/spongebob_adhoc.cpp PROPERTIES
-    COMPILE_DEFINITIONS "OCEANCRAB_VERSION=\"${OCEANCRAB_VERSION}\";OCEANCRAB_ROOM_SERVER=\"${oceancrab_room_server}\";OCEANCRAB_DISCORD_APP_ID=\"${oceancrab_discord_app_id}\"")
+    COMPILE_DEFINITIONS "CYBORGKITTY_VERSION=\"${CYBORGKITTY_VERSION}\";OCEANCRAB_VERSION=\"${OCEANCRAB_VERSION}\";OCEANCRAB_ROOM_SERVER=\"${oceancrab_room_server}\";OCEANCRAB_DISCORD_APP_ID=\"${oceancrab_discord_app_id}\"")
 
 # RENGOKU_LAUNCHER: the distributable build (packaging/appimage). Nothing from
 # the game is linked: the launcher (launcher/, CyborgKitty) compiles it on the

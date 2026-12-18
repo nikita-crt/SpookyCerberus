@@ -198,11 +198,11 @@ fs::path photo_folder() {
     const auto has_text = [](const char *text) { return text != nullptr && *text != '\0'; };
     if (const char *path = std::getenv("PSPRECOMP_PHOTOS"); has_text(path)) return fs::path(path);
 #ifdef _WIN32
-    if (const char *data = std::getenv("LOCALAPPDATA"); has_text(data)) return fs::path(data) / "OceanCrab" / "photos";
+    if (const char *data = std::getenv("LOCALAPPDATA"); has_text(data)) return fs::path(data) / "CyborgKitty" / "photos";
 #endif
-    if (const char *data = std::getenv("XDG_DATA_HOME"); has_text(data)) return fs::path(data) / "oceancrab" / "photos";
+    if (const char *data = std::getenv("XDG_DATA_HOME"); has_text(data)) return fs::path(data) / "cyborgkitty" / "photos";
     if (const char *home = std::getenv("HOME"); has_text(home))
-        return fs::path(home) / ".local" / "share" / "oceancrab" / "photos";
+        return fs::path(home) / ".local" / "share" / "cyborgkitty" / "photos";
     return fs::path("photos");
 }
 
@@ -285,7 +285,6 @@ void photo_tick() {
             c.position[i] += (r[0 + i] * strafe - r[6 + i] * forward + (i == 1 ? lift : 0.0f)) * p.speed * dt;
         if (pressed & kSquare) reset_camera(c);
         if (pressed & kTriangle) p.hide_hud = !p.hide_hud;
-        if (pressed & kSelect) p.freeze = !p.freeze;
         if (pressed & kCross) p.shot_requested = true;
         toggle = (pressed & kStart) != 0u;
     }
@@ -361,7 +360,7 @@ std::atomic<std::uint32_t> g_photos_saved{0u};  // this run (achievements)
 std::string photo_begin_shot() {
     Photo &p = photo();
     if (!p.shot_requested.exchange(false)) return {};
-    const fs::path path = photo_folder() / ("OceanCrab_" + timestamp() + ".png");
+    const fs::path path = photo_folder() / ("CyborgKitty_" + timestamp() + ".png");
     std::error_code ignored;
     fs::create_directories(path.parent_path(), ignored);
     const std::lock_guard<std::mutex> lock(p.mutex);
@@ -394,13 +393,11 @@ void photo_overlay() {
                      ImGuiWindowFlags_NoMove);
     ImGui::TextDisabled("Left stick / WASD move, right stick / mouse look");
     ImGui::TextDisabled("R / L up and down, D-pad: zoom and tilt");
-    ImGui::TextDisabled("Cross: photo   Triangle: HUD   Square: reset   Select: freeze   Start / F2: exit");
+    ImGui::TextDisabled("Cross: photo   Triangle: HUD   Square: reset   Start / F2: exit");
+    // No "freeze the world" in Rengoku II: it stopped SpongeBob's frame timer, and
+    // Rengoku's is not mapped yet. The game keeps running behind the free camera.
     bool hide = p.hide_hud;
     if (ImGui::Checkbox("Hide HUD", &hide)) p.hide_hud = hide;
-    ImGui::SameLine();
-    bool freeze = p.freeze;
-    if (ImGui::Checkbox("Freeze the world", &freeze)) p.freeze = freeze;
-    ImGui::SetItemTooltip("Online, it freezes the game for both players.");
     ImGui::SetNextItemWidth(160.0f);
     ImGui::SliderFloat("Speed", &p.speed, 0.5f, 30.0f, "%.1f", ImGuiSliderFlags_Logarithmic);
     ImGui::SameLine();
