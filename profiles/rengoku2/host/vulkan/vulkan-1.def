@@ -28,6 +28,9 @@ EXPORTS
     vkCmdResetQueryPool
     vkCmdSetBlendConstants
     vkCmdSetScissor
+    vkCmdSetStencilCompareMask
+    vkCmdSetStencilReference
+    vkCmdSetStencilWriteMask
     vkCmdSetViewport
     vkCmdWriteTimestamp
     vkCreateBuffer
