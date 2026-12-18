@@ -4118,6 +4118,12 @@ bool render_ge_primitive(psprecomp::GuestMemory &memory,
                      layout.tc_type, layout.tc_offset, layout.weight_count, layout.morph_count,
                      data24(commands[0x48u]), data24(commands[0x49u]), data24(commands[0x4Au]),
                      data24(commands[0x4Bu]), data24(commands[0xC2u]));
+        // Size, format, texture function and blending: what a wrong-looking overlay needs checked.
+        std::fprintf(stderr, " matalpha=%02X", data24(commands[0x58u]) & 0xFFu);
+        std::fprintf(stderr, " tsize=%06X tfmt=%06X tfunc=%06X blend_on=%u blend=%06X fixa=%06X fixb=%06X atest=%u/%06X",
+                     data24(commands[0xB8u]), data24(commands[0xC3u]), data24(commands[0xC9u]),
+                     data24(commands[0x21u]) & 1u, data24(commands[0xDFu]), data24(commands[0xE0u]),
+                     data24(commands[0xE1u]), data24(commands[0x22u]) & 1u, data24(commands[0xDBu]));
         {
             const std::uint32_t clut_at = ((data24(commands[0xB1u]) & 0x0F0000u) << 8u) | data24(commands[0xB0u]);
             std::fprintf(stderr, " pal:%08X,%08X,%08X,%08X", memory.aot_load32(clut_at),
@@ -4149,6 +4155,19 @@ bool render_ge_primitive(psprecomp::GuestMemory &memory,
                 std::fprintf(stderr, " [%u]%u,%u", vi, memory.aot_load8(at), memory.aot_load8(at + 1u));
             else if (layout.tc_type == 2u)
                 std::fprintf(stderr, " [%u]%u,%u", vi, memory.aot_load16(at), memory.aot_load16(at + 2u));
+        }
+        // Lighting on/off and the first vertex colours (raw), for alpha questions.
+        std::fprintf(stderr, " fb=%06X/%06X z=%06X/%06X zfunc=%u zmask=%u shade=%u", data24(commands[0x9Cu]),
+                     data24(commands[0x9Du]), data24(commands[0x9Eu]), data24(commands[0x9Fu]),
+                     data24(commands[0xDEu]) & 7u, data24(commands[0xE7u]) & 1u, data24(commands[0x50u]) & 1u);
+        std::fprintf(stderr, " light=%u ctype=%u col:", data24(commands[0x17u]) & 1u, layout.color_type);
+        for (std::uint32_t k = 0u; k < std::min<std::uint32_t>(count, 4u) && layout.color_type != 0u; ++k) {
+            std::uint32_t vi = k;
+            if (layout.index_type == 1u) vi = memory.aot_load8(index_address + k);
+            else if (layout.index_type == 2u) vi = memory.aot_load16(index_address + k * 2u);
+            const std::uint32_t at = vertex_address + vi * layout.stride + layout.color_offset;
+            if (layout.color_type == 7u) std::fprintf(stderr, " %08X", memory.aot_load32(at));
+            else std::fprintf(stderr, " %04X", memory.aot_load16(at));
         }
         std::fprintf(stderr, "\n");
     }
@@ -4196,7 +4215,10 @@ bool render_ge_primitive(psprecomp::GuestMemory &memory,
     if (inspector_drop ||
         (!skipped_textures.empty() && (data24(commands[0x1Eu]) & 1u) != 0u &&
          std::find(skipped_textures.begin(), skipped_textures.end(),
-                   texture_address(commands, 0u)) != skipped_textures.end())) {
+                   texture_address(commands, 0u)) != skipped_textures.end()) ||
+        // "0" in the list drops the untextured draws.
+        (!skipped_textures.empty() && (data24(commands[0x1Eu]) & 1u) == 0u &&
+         std::find(skipped_textures.begin(), skipped_textures.end(), 0u) != skipped_textures.end())) {
         const std::uint32_t skip_isize = index_size(layout.index_type);
         if (skip_isize == 0u) stats.next_vertex_address = vertex_address + count * layout.stride;
         else stats.next_index_address = index_address + count * skip_isize;
@@ -4336,6 +4358,7 @@ bool render_ge_primitive(psprecomp::GuestMemory &memory,
             gpu_draw.clear_color = (gpu_clear & 0x100u) != 0u;
             gpu_draw.clear_alpha = (gpu_clear & 0x200u) != 0u;
             gpu_draw.clear_depth = (gpu_clear & 0x400u) != 0u;
+            gpu_draw.depth_buffer_address = data24(commands[0x9Eu]) | ((data24(commands[0x9Fu]) & 0xFF0000u) << 8u);
             gpu_draw.texture_content_signature = 0u;
             gpu_draw.clut_checksum = 0u;
             if (draw_state_revision != 0u) {
