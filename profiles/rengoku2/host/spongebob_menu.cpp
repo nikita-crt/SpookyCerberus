@@ -416,7 +416,7 @@ void controls_menu() {
                 if (!waiting && key_reserved_by_host(code)) {
                     ImGui::SameLine();
                     ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "!");
-                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Also used by the host (F1/F5/F6/F7/F11/J/Tab)");
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Also used by the host (F1/F2/F5/F6/F7/F11/`)");
                 }
             }
         }
@@ -572,7 +572,7 @@ void game_menu() {
     ImGui::EndDisabled();
     toggle("Unlimited (no frame pacing)", g.unlimited);
     ImGui::TextDisabled("Speeds other than 100%% are for testing: audio may crackle.");
-    ImGui::TextDisabled("Hold Tab for a quick turbo (Cheats).");
+    ImGui::TextDisabled("Hold ` (the key left of 1) for a quick turbo (Cheats).");
 }
 
 // The main menu's Mini Games > Host a Game / Join a Game: with a second window
@@ -879,7 +879,7 @@ void cheats_menu() {
     ImGui::TextDisabled("Applied on the next frame while a level is loaded.");
 
     ImGui::SeparatorText("Testing");
-    toggle("Turbo (hold Tab)", c.turbo_enabled);
+    toggle("Turbo (hold `)", c.turbo_enabled);
     if (ImGui::Button("Save position (F5)")) c.save_position_request = true;
     ImGui::SameLine();
     ImGui::BeginDisabled(!c.position_saved.load());
@@ -1137,13 +1137,12 @@ void menu_handle_event(const SDL_Event &event) {
     if ((event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) && !ImGui::GetIO().WantCaptureKeyboard) {
         const bool down = event.type == SDL_KEYDOWN;
         switch (event.key.keysym.scancode) {
-        case SDL_SCANCODE_J: if (down && event.key.repeat == 0) cheats().moon_jump_enabled = !cheats().moon_jump_enabled; break;
         case SDL_SCANCODE_F8: if (down && event.key.repeat == 0) cheats().player2_to_player1_request = true; break;
         case SDL_SCANCODE_F9: if (down && event.key.repeat == 0) cheats().player1_to_player2_request = true; break;
         case SDL_SCANCODE_F10: if (down && event.key.repeat == 0) cheats().reset_camera_request = true; break;
         case SDL_SCANCODE_F3: if (down && event.key.repeat == 0) cheats().reset_checkpoint_request = true; break;
         case SDL_SCANCODE_F2: if (down && event.key.repeat == 0) photo_mode_toggle(); break;
-        case SDL_SCANCODE_TAB: cheats().turbo_held = down; break;
+        case SDL_SCANCODE_GRAVE: cheats().turbo_held = down; break;  // Rengoku II: Tab is Select
         case SDL_SCANCODE_F5: if (down && event.key.repeat == 0) cheats().save_position_request = true; break;
         case SDL_SCANCODE_F6: if (down && event.key.repeat == 0) cheats().fly = !cheats().fly; break;
         case SDL_SCANCODE_F7: if (down && event.key.repeat == 0) cheats().load_position_request = true; break;

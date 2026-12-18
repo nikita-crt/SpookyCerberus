@@ -632,10 +632,8 @@ HostInputState display_window_input() {
             if (key_action_info(action).psp_button != 0u && key_action_down(action))
                 keys.buttons |= key_action_info(action).psp_button;
         }
-        const std::uint32_t mouse = SDL_GetMouseState(nullptr, nullptr);
-        if ((mouse & SDL_BUTTON_LMASK) != 0) keys.buttons |= kPspCircle;
-        if ((mouse & SDL_BUTTON_RMASK) != 0) keys.buttons |= kPspRTrigger;
-        if ((mouse & SDL_BUTTON_MMASK) != 0) keys.buttons |= kPspLTrigger;
+        // Rengoku II: the mouse buttons press nothing (a laptop trackpad tap would
+        // otherwise fire a weapon or confirm a menu). Everything is on the keyboard.
         if (driving) {
             keys.buttons &= ~(kPspCross | kPspRTrigger);
             if (key_action_down(KeyAction::Cross)) keys.buttons |= kPspRTrigger;

@@ -31,24 +31,29 @@ constexpr std::array<KeyActionInfo, kKeyActionCount> kActions{{
 
 constexpr SDL_Scancode kNone = SDL_SCANCODE_UNKNOWN;
 
+// Rengoku II on a laptop keyboard (no mouse needed):
+//   W A S D = analog stick (walk / turn)   arrows = D-pad (menus, also walk)
+//   I J K L = triangle / square / cross / circle (weapons; circle accepts, cross backs out)
+//   Enter = circle, Backspace = cross      Q = L, E = R (hold to keep facing)
+//   Esc = Start (status menu)               Tab = Select
 constexpr std::array<KeySlots, kKeyActionCount> kDefaults{{
-    {SDL_SCANCODE_SPACE, kNone},
-    {kNone, kNone},  // circle: left mouse button
-    {SDL_SCANCODE_LSHIFT, SDL_SCANCODE_RSHIFT},
-    {SDL_SCANCODE_F, SDL_SCANCODE_RETURN},
-    {SDL_SCANCODE_H, kNone},  // L: also middle mouse button
-    {kNone, kNone},           // R: right mouse button
-    {SDL_SCANCODE_ESCAPE, kNone},
-    {SDL_SCANCODE_V, kNone},
+    {SDL_SCANCODE_K, SDL_SCANCODE_BACKSPACE},  // cross
+    {SDL_SCANCODE_L, SDL_SCANCODE_RETURN},     // circle
+    {SDL_SCANCODE_J, kNone},                   // square
+    {SDL_SCANCODE_I, kNone},                   // triangle
+    {SDL_SCANCODE_Q, kNone},                   // L
+    {SDL_SCANCODE_E, kNone},                   // R
+    {SDL_SCANCODE_ESCAPE, kNone},              // start
+    {SDL_SCANCODE_TAB, kNone},                 // select
     {SDL_SCANCODE_UP, kNone},
     {SDL_SCANCODE_DOWN, kNone},
-    {SDL_SCANCODE_Q, SDL_SCANCODE_LEFT},
-    {SDL_SCANCODE_E, SDL_SCANCODE_RIGHT},
+    {SDL_SCANCODE_LEFT, kNone},
+    {SDL_SCANCODE_RIGHT, kNone},
     {SDL_SCANCODE_W, kNone},
     {SDL_SCANCODE_S, kNone},
     {SDL_SCANCODE_A, kNone},
     {SDL_SCANCODE_D, kNone},
-    {SDL_SCANCODE_LALT, kNone},
+    {SDL_SCANCODE_LALT, kNone},                // walk slowly (hold)
 }};
 
 std::array<KeySlots, kKeyActionCount> &bindings() {
