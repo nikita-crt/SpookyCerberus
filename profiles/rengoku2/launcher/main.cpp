@@ -11,6 +11,7 @@
 #include "platform.hpp"
 #include "setup.hpp"
 #include "sounds.hpp"
+#include "texts.hpp"
 #include "textures.hpp"
 #include "update.hpp"
 
@@ -207,7 +208,7 @@ void style(float scale, const fs::path &font) {
     ImGuiIO &io = ImGui::GetIO();
     if (fs::exists(font)) {
         // Latin-1 and the punctuation the game's text and these pages use (… ™ “ ” – ’ ›).
-        static const ImWchar ranges[] = {0x0020, 0x00FF, 0x2010, 0x203A, 0x2122, 0x2122, 0};
+        static const ImWchar ranges[] = {0x0020, 0x00FF, 0x0152, 0x0153, 0x2010, 0x203A, 0x2122, 0x2122, 0};
         io.Fonts->AddFontFromFileTTF(font.string().c_str(), std::floor(18.f * scale), nullptr, ranges);
         title_font = io.Fonts->AddFontFromFileTTF(font.string().c_str(), std::floor(44.f * scale));
         step_font = io.Fonts->AddFontFromFileTTF(font.string().c_str(), std::floor(24.f * scale));
@@ -366,6 +367,15 @@ private:
     bool sound_playing_{}, sound_autoplay_{};
     std::uint64_t sound_frames_{};
     std::future<std::vector<float>> sound_job_;
+    // The Text room (texts.hpp): every line in five languages.
+    void text_page();
+    void game_text(const std::string &text, float width);
+    std::vector<TextBook> books_;
+    bool texts_open_{}, texts_read_{};
+    int text_book_{-1};      // -1: every book
+    int text_language_{};
+    char text_filter_[64]{};
+    std::pair<int, int> text_line_{-1, -1};  // book, line
     // The History page (history.hpp): the game's story, in chapters.
     void history_page();
     void history_paragraph(const char *text, float width);
@@ -1367,6 +1377,7 @@ void Window::museum_page() {
         {"History", "The story of Rengoku II: how it was made, its debt to Dante's Purgatory, and how it was received.", &history_open_, true},
         {"Models", "Every 3D model and level: the robots' parts, the bosses, the items and the tower's floors, to turn around and export for Blender.", &models_open_, disc},
         {"Sounds", "A sound test: the game's music and every sound effect, to hear and save.", &sounds_open_, disc},
+        {"Text", "Every line of text in five languages: the dialogue, the tutorial, the parts, the manual and the story's scripts.", &texts_open_, disc},
         {"Textures", "Every picture: menus, screens, fonts, the levels' and the models' textures. Save them as PNG.", &textures_open_, disc},
         {"Movies", "Every movie in the game: the story, the other languages and the trailers.", &open_movies_, !movies_.empty()},
         {"Your collection", "Your own scans or photos of the box, the manual and the UMD, kept here.", &scans_open_, true},
@@ -1946,6 +1957,199 @@ void Window::sound_page() {
     ImGui::End();
 }
 
+// ---- The Text room (texts.hpp)
+
+// The game's text, wrapped at `width`, with the PSP's buttons drawn as the game shows them.
+void Window::game_text(const std::string &text, float width) {
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const float line_h = ImGui::GetTextLineHeightWithSpacing(), size = ImGui::GetFontSize();
+    const float space = ImGui::CalcTextSize(" ").x;
+    const auto button = [](const std::string &t, std::size_t at) {
+        return at + 2u < t.size() && static_cast<unsigned char>(t[at]) == 0xEEu && static_cast<unsigned char>(t[at + 1u]) == 0x80u &&
+                       static_cast<unsigned char>(t[at + 2u]) >= 0x81u && static_cast<unsigned char>(t[at + 2u]) <= 0x84u
+                   ? static_cast<unsigned char>(t[at + 2u]) - 0x80
+                   : 0;
+    };
+    // A word's pieces: runs of text and buttons.
+    const auto pieces = [&](const std::string &word, auto &&each) {
+        std::size_t from = 0;
+        for (std::size_t at = 0; at < word.size();) {
+            if (const int which = button(word, at)) {
+                if (at > from) each(word.substr(from, at - from), 0);
+                each(std::string(), which);
+                at += 3u;
+                from = at;
+            } else {
+                ++at;
+            }
+        }
+        if (from < word.size()) each(word.substr(from), 0);
+    };
+    const ImU32 text_colour = ImGui::GetColorU32(ImGuiCol_Text);
+    float x = 0.f, y = 0.f;
+    for (std::size_t i = 0; i < text.size();) {
+        if (text[i] == '\n') {
+            x = 0.f, y += line_h, ++i;
+            continue;
+        }
+        if (text[i] == ' ') {
+            x += space, ++i;
+            continue;
+        }
+        std::size_t j = i;
+        while (j < text.size() && text[j] != ' ' && text[j] != '\n') ++j;
+        const std::string word = text.substr(i, j - i);
+        float w = 0.f;
+        pieces(word, [&](const std::string &run, int which) { w += which != 0 ? size * 1.1f : ImGui::CalcTextSize(run.c_str()).x; });
+        if (x > 0.f && x + w > width) x = 0.f, y += line_h;
+        pieces(word, [&](const std::string &run, int which) {
+            const ImVec2 at{origin.x + x, origin.y + y};
+            if (which == 0) {
+                draw->AddText(at, text_colour, run.c_str());
+                x += ImGui::CalcTextSize(run.c_str()).x;
+                return;
+            }
+            const float r = size * 0.5f;
+            const ImVec2 c{at.x + size * 0.55f, at.y + size * 0.5f};
+            draw->AddCircleFilled(c, r, IM_COL32(30, 30, 36, 255));
+            const float k = r * 0.5f, thick = std::max(1.5f, size * 0.09f);
+            if (which == 1) draw->AddCircle(c, k, IM_COL32(240, 80, 80, 255), 0, thick);
+            else if (which == 2) {
+                draw->AddLine({c.x - k, c.y - k}, {c.x + k, c.y + k}, IM_COL32(110, 160, 255, 255), thick);
+                draw->AddLine({c.x - k, c.y + k}, {c.x + k, c.y - k}, IM_COL32(110, 160, 255, 255), thick);
+            } else if (which == 3) {
+                draw->AddTriangle({c.x, c.y - k}, {c.x + k, c.y + k * 0.75f}, {c.x - k, c.y + k * 0.75f}, IM_COL32(90, 210, 150, 255), thick);
+            } else {
+                draw->AddRect({c.x - k * 0.8f, c.y - k * 0.8f}, {c.x + k * 0.8f, c.y + k * 0.8f}, IM_COL32(240, 130, 200, 255), 0.f, 0, thick);
+            }
+            x += size * 1.1f;
+        });
+        i = j;
+    }
+    ImGui::Dummy({width, y + line_h});
+}
+
+// Every line of text: a list on the left (book, language, search), the picked one in every language on the right.
+void Window::text_page() {
+    if (!texts_read_ && archive_ != nullptr) {
+        books_ = read_texts(*archive_);
+        texts_read_ = true;
+    }
+    const ImGuiViewport *view = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(view->Pos);
+    ImGui::SetNextWindowSize(view->Size);
+    ImGui::Begin("Text", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    if (ImGui::Button("Back") || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ImGui::IsAnyItemActive())) texts_open_ = false;
+    ImGui::SameLine();
+    if (step_font != nullptr) ImGui::PushFont(step_font);
+    ImGui::TextUnformatted("Text");
+    if (step_font != nullptr) ImGui::PopFont();
+    if (!texts_read_) {
+        ImGui::TextDisabled("Reading the game's archive...");
+        ImGui::End();
+        return;
+    }
+    std::size_t total = 0;
+    for (const TextBook &book : books_) total += book.lines.size();
+    const float list_width = std::max(320 * scale_, view->Size.x * 0.38f);
+    ImGui::BeginChild("list", {list_width, 0}, ImGuiChildFlags_Borders);
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::BeginCombo("##book", text_book_ < 0 ? "Every book" : books_[text_book_].title.c_str())) {
+        if (ImGui::Selectable("Every book", text_book_ < 0)) text_book_ = -1;
+        for (int b = 0; b < static_cast<int>(books_.size()); ++b) {
+            if (ImGui::Selectable(books_[b].title.c_str(), b == text_book_)) text_book_ = b;
+            ImGui::SetItemTooltip("%s\n%zu lines, archive file %d", books_[b].about.c_str(), books_[b].lines.size(), books_[b].number);
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SetNextItemWidth(130 * scale_);
+    ImGui::Combo("##language", &text_language_, kLanguageNames, kLanguages);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-1);
+    ImGui::InputTextWithHint("##filter", "Search (any language)", text_filter_, sizeof(text_filter_));
+    const std::string filter = lower_text(text_filter_);
+    std::vector<std::pair<int, int>> shown;
+    for (int b = 0; b < static_cast<int>(books_.size()); ++b) {
+        if (text_book_ >= 0 && b != text_book_) continue;
+        for (int l = 0; l < static_cast<int>(books_[b].lines.size()); ++l) {
+            if (!filter.empty()) {
+                bool found = false;
+                for (const std::string &t : books_[b].lines[l].text) found |= lower_text(plain_text(t)).find(filter) != std::string::npos;
+                if (!found) continue;
+            }
+            shown.emplace_back(b, l);
+        }
+    }
+    if (text_line_.first == -2 && !shown.empty()) text_line_ = shown.front();  // CYBORGKITTY_SHOT_TEXT
+    ImGui::TextDisabled("%zu of %zu lines", shown.size(), total);
+    ImGui::BeginChild("lines");
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(shown.size()));
+    while (clipper.Step())
+        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+            const TextLine &line = books_[shown[i].first].lines[shown[i].second];
+            std::string label = plain_text(line.text[text_language_].empty() ? line.text[0] : line.text[text_language_]);
+            std::replace(label.begin(), label.end(), '\n', ' ');
+            if (label.size() > 90u) label = label.substr(0, 88u) + "...";
+            ImGui::PushID(i);
+            if (ImGui::Selectable(label.empty() ? "(empty)" : label.c_str(), shown[i] == text_line_)) text_line_ = shown[i];
+            ImGui::PopID();
+        }
+    if (!shown.empty() && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::IsAnyItemActive()) {
+        const auto at = std::find(shown.begin(), shown.end(), text_line_);
+        if (ImGui::IsKeyPressed(ImGuiKey_DownArrow) && at != shown.end() && at + 1 != shown.end()) text_line_ = *(at + 1);
+        if (ImGui::IsKeyPressed(ImGuiKey_UpArrow) && at != shown.end() && at != shown.begin()) text_line_ = *(at - 1);
+    }
+    ImGui::EndChild();
+    ImGui::EndChild();
+
+    ImGui::SameLine();
+    ImGui::BeginChild("line", {0, 0}, ImGuiChildFlags_Borders);
+    const fs::path folder = where_.data / "exports" / "text";
+    const auto save_book = [&folder](const TextBook &book) {
+        std::string out = book.title + "\n" + book.about + "\n\n";
+        for (const TextLine &line : book.lines) {
+            out += "[" + std::to_string(line.record) + "]\n";
+            for (int l = 0; l < kLanguages; ++l)
+                if (!line.text[l].empty()) out += std::string(kLanguageNames[l]) + ": " + plain_text(line.text[l]) + "\n";
+            out += "\n";
+        }
+        write_bytes(folder / (file_stem(book.title) + ".txt"), reinterpret_cast<const std::uint8_t *>(out.data()), out.size());
+    };
+    if (ImGui::Button(text_book_ < 0 ? "Save every book as text" : "Save this book as text")) {
+        for (int b = 0; b < static_cast<int>(books_.size()); ++b)
+            if (text_book_ < 0 || b == text_book_) save_book(books_[b]);
+        archive_folder_ = folder;
+        archive_message_ = "Saved in " + folder.string();
+    }
+    ImGui::SetItemTooltip("Every line in every language, as UTF-8 text files in %s.", folder.string().c_str());
+    archive_note();
+    ImGui::Separator();
+    if (text_line_.first >= 0 && text_line_.first < static_cast<int>(books_.size()) &&
+        text_line_.second < static_cast<int>(books_[text_line_.first].lines.size())) {
+        const TextBook &book = books_[text_line_.first];
+        const TextLine &line = book.lines[text_line_.second];
+        ImGui::TextDisabled("%s  ·  line %d  ·  archive file %d", book.title.c_str(), line.record, book.number);
+        const float width = ImGui::GetContentRegionAvail().x;
+        for (int l = 0; l < kLanguages; ++l) {
+            if (line.text[l].empty()) continue;
+            ImGui::Spacing();
+            ImGui::TextColored({1.f, 0.55f, 0.45f, 1.f}, "%s", kLanguageNames[l]);
+            if (reading_font != nullptr) ImGui::PushFont(reading_font);
+            game_text(line.text[l], width);
+            if (reading_font != nullptr) ImGui::PopFont();
+        }
+    } else {
+        ImGui::TextWrapped("The game's %zu lines of text, each in English, French, German, Italian and Spanish: the "
+                           "dialogue, the tutorial, the robots' parts, the in-game manual and the story's scripts. "
+                           "Pick one to read it in every language; the PSP's buttons are drawn as the game shows them.",
+                           total);
+    }
+    ImGui::EndChild();
+    ImGui::End();
+}
+
 // ---- Your collection (collection.hpp)
 
 void Window::drop_collection_textures() {
@@ -2341,6 +2545,10 @@ void Window::frame() {
         model_viewer();
         return;
     }
+    if (texts_open_) {
+        text_page();
+        return;
+    }
     if (sounds_open_) {
         sound_page();
         return;
@@ -2473,6 +2681,12 @@ int Window::run() {
     // CYBORGKITTY_SHOT_MUSEUM: the museum; CYBORGKITTY_SHOT_MODELS=<model name>: that model or level in the viewer.
     if (std::getenv("CYBORGKITTY_SHOT_MUSEUM") != nullptr) museum_open_ = true;
     if (std::getenv("CYBORGKITTY_SHOT_SOUNDS") != nullptr) sounds_open_ = true;
+    // CYBORGKITTY_SHOT_TEXT=<search>: the Text room, searching, on the first line found.
+    if (const char *search = std::getenv("CYBORGKITTY_SHOT_TEXT")) {
+        texts_open_ = true;
+        std::snprintf(text_filter_, sizeof text_filter_, "%s", search);
+        text_line_ = {-2, 0};
+    }
     if (std::getenv("CYBORGKITTY_SHOT_COLLECTION") != nullptr) scans_open_ = true;
     if (const char *model = std::getenv("CYBORGKITTY_SHOT_MODELS")) models_open_ = true, shot_model_ = model;
     // CYBORGKITTY_SHOT_HISTORY=<chapter>: the History page at that chapter (from 1).

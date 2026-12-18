@@ -20,7 +20,7 @@ endif()
 set(CYBORGKITTY_VERSION "0.0.1")  # shown by the launcher and compared with releases
 # Where "Check for updates" looks: a GitHub repository (owner/name), or "off".
 set(CYBORGKITTY_UPDATE_REPO "santiagoarce-rgb/CyborgKitty" CACHE STRING "GitHub repository the launcher updates from (off: no updates)")
-add_executable(CyborgKitty main.cpp setup.cpp iso_image.cpp update.cpp media.cpp history.cpp archive.cpp catalog.cpp collection.cpp sounds.cpp textures.cpp lz.cpp gmo.cpp models.cpp ${LAUNCHER_PLATFORM})
+add_executable(CyborgKitty main.cpp setup.cpp iso_image.cpp update.cpp media.cpp history.cpp archive.cpp catalog.cpp collection.cpp sounds.cpp texts.cpp textures.cpp lz.cpp gmo.cpp models.cpp ${LAUNCHER_PLATFORM})
 target_compile_definitions(CyborgKitty PRIVATE CYBORGKITTY_VERSION="${CYBORGKITTY_VERSION}"
                            CYBORGKITTY_UPDATE_REPO="${CYBORGKITTY_UPDATE_REPO}")
 target_compile_options(CyborgKitty PRIVATE -Wall -Wextra)
