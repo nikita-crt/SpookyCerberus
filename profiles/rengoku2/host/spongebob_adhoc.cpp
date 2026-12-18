@@ -20,6 +20,7 @@
 #include <thread>
 #include <iostream>
 #include <map>
+#include <set>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -756,6 +757,93 @@ void adhoc_install(psprecomp::Runtime &rt) {
             s.events.push_back({kEventConnect, 0u});
             ok(ctx);
         });
+    // sceNetAdhocctlConnect(groupName*) (Rengoku II): joins the named network, or
+    // makes it when nobody has; here both games announce it and find each other.
+    reg(rt, "sceNetAdhocctl", 0x0AD043EDu, "sceNetAdhocctlConnect",
+        [](psprecomp::Runtime &r, psprecomp::AllegrexContext &ctx, State &s) {
+            s.group = {};
+            for (std::size_t i = 0; i < s.group.size() && ctx.gpr[4] != 0u; ++i)
+                s.group[i] = static_cast<char>(r.memory().load8(ctx.gpr[4] + static_cast<std::uint32_t>(i)));
+            s.connected = s.group_hosting = true;
+            std::cerr << "[adhoc] connected to the network \"" << group_text(s.group) << "\"\n";
+            send_beacon(s);
+            s.events.push_back({kEventConnect, 0u});
+            ok(ctx);
+        });
+    // sceNetAdhocctlGetState(state*): 0 disconnected, 1 connected, 2 scanning.
+    reg(rt, "sceNetAdhocctl", 0x75ECD386u, "sceNetAdhocctlGetState",
+        [](psprecomp::Runtime &r, psprecomp::AllegrexContext &ctx, State &s) {
+            if (ctx.gpr[4] == 0u) return ctx.set_gpr(2, 0x80410B12u);
+            r.memory().store32(ctx.gpr[4], s.connected ? 1u : s.scanning ? 2u : 0u);
+            ok(ctx);
+        });
+    // sceNetAdhocctlGetParameter(param*): channel, group, bssid, nickname.
+    reg(rt, "sceNetAdhocctl", 0xDED9D28Eu, "sceNetAdhocctlGetParameter",
+        [](psprecomp::Runtime &r, psprecomp::AllegrexContext &ctx, State &s) {
+            auto &mem = r.memory();
+            if (ctx.gpr[4] == 0u) return ctx.set_gpr(2, 0x80410B12u);
+            mem.zero(ctx.gpr[4], 0x9Cu);
+            mem.store32(ctx.gpr[4], 1u);
+            for (std::size_t k = 0; k < 8u; ++k)
+                mem.store8(ctx.gpr[4] + 4u + static_cast<std::uint32_t>(k), static_cast<std::uint8_t>(s.group[k]));
+            write_mac(mem, ctx.gpr[4] + 0x0Cu, s.mac);
+            for (std::size_t k = 0; k < s.name.size() && k < 127u; ++k)
+                mem.store8(ctx.gpr[4] + 0x12u + static_cast<std::uint32_t>(k), static_cast<std::uint8_t>(s.name[k]));
+            ok(ctx);
+        });
+    // sceNetAdhocctlGetNameByAddr(mac*, nickname*): a peer's nickname (128 bytes).
+    reg(rt, "sceNetAdhocctl", 0x8916C003u, "sceNetAdhocctlGetNameByAddr",
+        [](psprecomp::Runtime &r, psprecomp::AllegrexContext &ctx, State &s) {
+            auto &mem = r.memory();
+            if (ctx.gpr[4] == 0u || ctx.gpr[5] == 0u) return ctx.set_gpr(2, 0x80410B12u);
+            Mac mac{};
+            for (std::size_t k = 0; k < 6u; ++k) mac[k] = mem.load8(ctx.gpr[4] + static_cast<std::uint32_t>(k));
+            std::string name = mac == s.mac ? s.name : std::string{};
+            bool found = mac == s.mac;
+            for (const Peer &peer : s.peers)
+                if (peer.mac == mac) { name = peer.nickname; found = true; }
+            if (!found) return ctx.set_gpr(2, 0x80410B0Cu);  // no entry
+            mem.zero(ctx.gpr[5], 128u);
+            for (std::size_t k = 0; k < name.size() && k < 127u; ++k)
+                mem.store8(ctx.gpr[5] + static_cast<std::uint32_t>(k), static_cast<std::uint8_t>(name[k]));
+            ok(ctx);
+        });
+    // sceNetAdhocGetPdpStat(length*, buffer*): our PDP sockets are host-side; none listed.
+    reg(rt, "sceNetAdhoc", 0xC7C1FC57u, "sceNetAdhocGetPdpStat",
+        [](psprecomp::Runtime &r, psprecomp::AllegrexContext &ctx, State &) {
+            if (ctx.gpr[4] != 0u) r.memory().store32(ctx.gpr[4], 0u);
+            ok(ctx);
+        });
+    reg(rt, "sceNetAdhocMatching", 0x2A2A1E07u, "sceNetAdhocMatchingInit", [](auto &, auto &ctx, auto &) { ok(ctx); });
+    reg(rt, "sceNetAdhocMatching", 0x7945ECDAu, "sceNetAdhocMatchingTerm", [](auto &, auto &ctx, auto &) { ok(ctx); });
+    // Not done yet (Rengoku II's Purgatorium Mode with a partner): ad hoc TCP (PTP)
+    // and game mode. They fail as "not available", and say so once each.
+    static constexpr struct { const char *library; std::uint32_t nid; const char *name; } kNotYet[]{
+        {"sceNetAdhoc", 0x877F6D66u, "sceNetAdhocPtpOpen"},
+        {"sceNetAdhoc", 0xFC6FC07Bu, "sceNetAdhocPtpConnect"},
+        {"sceNetAdhoc", 0xE08BDAC1u, "sceNetAdhocPtpListen"},
+        {"sceNetAdhoc", 0x9DF81198u, "sceNetAdhocPtpAccept"},
+        {"sceNetAdhoc", 0x4DA4C788u, "sceNetAdhocPtpSend"},
+        {"sceNetAdhoc", 0x8BEA2B3Eu, "sceNetAdhocPtpRecv"},
+        {"sceNetAdhoc", 0x9AC2EEACu, "sceNetAdhocPtpFlush"},
+        {"sceNetAdhoc", 0x157E6225u, "sceNetAdhocPtpClose"},
+        {"sceNetAdhoc", 0x7F75C338u, "sceNetAdhocGameModeCreateMaster"},
+        {"sceNetAdhoc", 0x3278AB0Cu, "sceNetAdhocGameModeCreateReplica"},
+        {"sceNetAdhoc", 0x98C204C8u, "sceNetAdhocGameModeUpdateMaster"},
+        {"sceNetAdhoc", 0xFA324B4Eu, "sceNetAdhocGameModeUpdateReplica"},
+        {"sceNetAdhocctl", 0xA5C055CEu, "sceNetAdhocctlCreateEnterGameMode"},
+        {"sceNetAdhocctl", 0x1FF89745u, "sceNetAdhocctlJoinEnterGameMode"},
+        {"sceNetAdhocctl", 0xCF8E084Du, "sceNetAdhocctlExitGameMode"},
+        {"sceNetAdhocctl", 0x5A014CE0u, "sceNetAdhocctlGetGameModeInfo"},
+    };
+    for (const auto &call : kNotYet) {
+        const char *name = call.name;
+        rt.register_hle(call.library, call.nid, [name](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) {
+            static std::set<std::string> told;
+            if (told.insert(name).second) std::cerr << "[adhoc] " << name << " is not done yet\n";
+            ctx.set_gpr(2, 0x80410709u);  // ad hoc: not available
+        });
+    }
     reg(rt, "sceNetAdhocctl", 0x08FFF7A0u, "sceNetAdhocctlScan",
         [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx, State &s) {
             s.scanning = true;
@@ -884,7 +972,10 @@ void adhoc_install(psprecomp::Runtime &rt) {
     reg(rt, "sceUtility", 0x9A1C91D7u, "sceUtilityMsgDialogGetStatus",
         [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx, State &s) {
             ctx.set_gpr(2, s.dialog_status);
-            if (s.dialog_status == kDialogFinished) s.dialog_status = kDialogNone;
+            // As on the PSP, Init turns Visible on its own: Rengoku II waits for
+            // Visible before it calls Update.
+            if (s.dialog_status == kDialogInit) s.dialog_status = kDialogVisible;
+            else if (s.dialog_status == kDialogFinished) s.dialog_status = kDialogNone;
         });
     reg(rt, "sceUtility", 0x67AF3428u, "sceUtilityMsgDialogShutdownStart",
         [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx, State &s) {
