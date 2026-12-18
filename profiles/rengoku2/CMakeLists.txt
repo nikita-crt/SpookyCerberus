@@ -32,6 +32,8 @@ set(SPONGEBOB_HOST_SOURCES
     host/spongebob_texture_inspector.cpp
     host/spongebob_rooms.cpp
     host/rengoku_stubs.cpp
+    host/rengoku_atrac.cpp
+    host/rengoku_mpeg.cpp
 )
 
 add_executable(Rengoku2Native ${SPONGEBOB_HOST_SOURCES})
@@ -79,6 +81,10 @@ else()
     set(SPONGEBOB_SDL2 PkgConfig::SDL2)
     set(SPONGEBOB_VULKAN PkgConfig::VULKAN)
 endif()
+
+# FFmpeg decodes the game's music (ATRAC3plus) and movies (H.264).
+pkg_check_modules(RENGOKU_FFMPEG REQUIRED IMPORTED_TARGET libavcodec libavutil libswscale)
+target_link_libraries(Rengoku2Native PRIVATE PkgConfig::RENGOKU_FFMPEG)
 
 # Enable the Vulkan GE backend (ge_gpu_backend_vulkan.cpp is guarded by this).
 target_compile_definitions(Rengoku2Native PRIVATE SPONGEBOB_VULKAN_GE_BACKEND=1)
