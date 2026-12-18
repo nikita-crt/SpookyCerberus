@@ -5,12 +5,22 @@
 //
 // * The on-screen keyboard (OSK) asks for the player's name. It answers at once
 //   with PSPRECOMP_PLAYER_NAME, or with the text the game suggests.
-// * Network setup, game sharing and the web browser do not exist here: they
-//   close at once as "cancelled", which the game handles like a player backing out.
+// * Network setup and game sharing do not exist here: they close at once as
+//   "cancelled", which the game handles like a player backing out.
+// * The web browser opens the archived official site in the computer's browser,
+//   then closes as cancelled too.
 //
 // Layouts follow the PSP library as PPSSPP documents it (used only as the reference).
 
 #include "rengoku_utility.hpp"
+
+#include <SDL.h>
+
+#ifndef _WIN32
+#include <spawn.h>
+#include <sys/wait.h>
+extern char **environ;
+#endif
 
 #include <cstdio>
 #include <cstring>
@@ -20,6 +30,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#include <thread>
 
 namespace spongebob {
 namespace {
@@ -86,6 +97,40 @@ void cancel(psprecomp::GuestMemory &memory, std::uint32_t parameters) {
     memory.store32(parameters + kCommonResult, kResultCancelled);
 }
 
+// --- The web browser ("Official Site" on the title) ---------------------------
+// The game opens http://rengoku.jp/en/top, which is gone and was never archived.
+// The Wayback Machine kept the Japanese site made for the PSP's browser, so that
+// opens in the computer's browser instead, and the PSP's browser closes as
+// cancelled. PSPRECOMP_OFFICIAL_SITE=<url> opens another page, =off none; test
+// runs (scripted or replayed input, no window) open none unless it is set.
+constexpr const char *kArchivedSite = "https://web.archive.org/web/2007/http://rengoku.jp/psp/top/";
+
+void open_official_site(psprecomp::GuestMemory &memory, std::uint32_t parameters) {
+    cancel(memory, parameters);
+    const char *chosen = std::getenv("PSPRECOMP_OFFICIAL_SITE");
+    const auto set = [](const char *name) { const char *v = std::getenv(name); return v != nullptr && *v != '\0'; };
+    const char *driver = std::getenv("SDL_VIDEODRIVER");
+    const bool test_run = set("PSPRECOMP_INPUT_SCRIPT") || set("PSPRECOMP_INPUT_REPLAY") ||
+                          set("PSPRECOMP_SIMULATE_BUTTON") || (driver != nullptr && std::string(driver) == "offscreen");
+    std::string url = chosen != nullptr && *chosen != '\0' ? chosen : (test_run ? "off" : kArchivedSite);
+    if (url == "off" || url == "0") {
+        std::cerr << "[utility] official site: not opened (test run or PSPRECOMP_OFFICIAL_SITE=off)\n";
+        return;
+    }
+#ifdef _WIN32
+    const bool opened = SDL_OpenURL(url.c_str()) == 0;
+#else
+    // xdg-open, started directly: SDL_OpenURL reported success here without ever
+    // running it. A thread waits for it so it leaves no zombie behind.
+    pid_t child = 0;
+    char program[] = "xdg-open";
+    char *arguments[] = {program, url.data(), nullptr};
+    const bool opened = posix_spawnp(&child, program, nullptr, nullptr, arguments, environ) == 0;
+    if (opened) std::thread([child] { int status = 0; waitpid(child, &status, 0); }).detach();
+#endif
+    std::cerr << "[utility] official site: " << url << (opened ? "" : " (could not open it)") << "\n";
+}
+
 // Registers the five calls of one dialog. `respond` fills in the answer on Update.
 template <std::size_t N>
 void register_dialog(psprecomp::Runtime &rt, const char *name, Dialog &dialog, const std::uint32_t (&nids)[N],
@@ -132,7 +177,7 @@ void register_utility_hle(psprecomp::Runtime &rt) {
     register_dialog(rt, "keyboard", keyboard, kKeyboard, answer_keyboard);
     register_dialog(rt, "network setup", network, kNetwork, cancel);
     register_dialog(rt, "game sharing", sharing, kSharing, cancel);
-    register_dialog(rt, "web browser", browser, kBrowser, cancel);
+    register_dialog(rt, "web browser", browser, kBrowser, open_official_site);
     // sceUtilityLoadNetModule / UnloadNetModule: nothing to load.
     const auto succeed = [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) { ctx.set_gpr(2, 0u); };
     rt.register_hle("sceUtility", 0x1579A159u, succeed);
