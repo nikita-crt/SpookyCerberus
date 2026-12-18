@@ -78,7 +78,7 @@ std::vector<MusicTrack> find_music(const GameArchive &archive) {
             tracks.insert(tracks.begin(), {entry.number, "Title theme"});
             continue;
         }
-        char title[16];
+        char title[24];
         std::snprintf(title, sizeof title, "Track %02d", ++count);
         tracks.push_back({entry.number, title});
     }

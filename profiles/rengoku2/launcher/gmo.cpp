@@ -244,7 +244,7 @@ std::optional<Model> decode_gmo(const std::uint8_t *data, std::size_t size, cons
                 else if (c.kind == 0x8013u && c.size > 12u)  // its size (u32), then the GIM
                     image = decode_gim(c.args() + 4, std::min<std::size_t>(u32(c.args()), c.size - 12u));
             }
-            if (!image && lookup && !name.empty()) image = lookup(name.substr(0u, name.find('.')));
+            if (!image && lookup) image = lookup(name.substr(0u, name.find('.')), model.textures.size());
             if (!image) model.missing.push_back(name.empty() ? "texture " + std::to_string(model.textures.size()) : name);
             model.textures.push_back(image ? std::move(*image) : Image{});
             model.texture_names.push_back(name);

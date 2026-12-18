@@ -1634,7 +1634,7 @@ void Window::models_tab() {
             for (const std::string &texture : model_->missing)
                 if (missing.find(texture) == std::string::npos) missing += (missing.empty() ? "" : ", ") + texture;
             ImGui::TextColored({1.f, 0.6f, 0.4f, 1.f}, "Not in the archive: %s%s", missing.c_str(),
-                               missing == "dmy.bmp" ? " (the game paints the robots' parts while it runs)" : "");
+                               missing == "dmy.bmp" ? " (a stand-in name)" : "");
         }
         animation_controls();
         view_canvas(*model_, model_view_, model_posed_.empty() ? nullptr : &model_posed_);
@@ -2292,7 +2292,8 @@ void Window::unused_page() {
 
     heading("Stand-ins");
     ImGui::TextWrapped("Placeholders the developers left: two empty models in the items' package, and the texture "
-                       "every robot part names, dmy.bmp, which is not on the disc: the game paints the parts while it runs.");
+                       "every robot part names, dmy.bmp, which is not on the disc: the parts' real skins come in a "
+                       "picture list after each model, and the game swaps them in.");
     if (ImGui::Button("See dummy_00 in Models")) models_open_ = true, shot_model_ = "dummy_00";
     ImGui::SameLine();
     if (ImGui::Button("See a robot part")) models_open_ = true, shot_model_ = "ch00_00B";

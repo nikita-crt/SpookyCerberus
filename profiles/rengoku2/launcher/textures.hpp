@@ -28,6 +28,9 @@ struct TextureEntry {
     int height{};
     std::string format;          // "16 colours", "256 colours", "16-bit", "32-bit", "PNG"
     int copies{1};               // how many times the archive holds it
+    // Packed (lz.hpp): offset and size are the packed block's; the picture is at `inner` in it, `inner_size` long.
+    bool packed{};
+    std::uint32_t inner{}, inner_size{};
 };
 
 class TextureLibrary {

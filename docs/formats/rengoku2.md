@@ -145,7 +145,9 @@ value, 1 linear, 4 spherical), u32 values per key, u32 keys, u32; the keys at +0
 
 Textures: the bosses and items carry theirs; the levels name theirs (`map_wall02.tm2`) and find them in their scene's
 picture list (`.TDL`: u32 count, u32 size, then 24 bytes each, name[16], size, where from the list). The robot parts
-name `dmy.bmp`, which is not on the disc: the game paints them while it runs. A level's model (`R2_F1_map01`) is
+name `dmy.bmp`, a stand-in: file 25 holds the 186 packed parts, then 186 packed picture lists (`.TDL`) in the same
+order, the k-th list being the k-th part's textures in order (`ch00_00B_1`, `ch00_00B_2`). Their 16/256-colour
+palettes are gold; the game presumably swaps them to paint the robot. A level's model (`R2_F1_map01`) is
 followed in its scene by its shadow (`sR2_F1_map01`), laid over it.
 
 ## Text

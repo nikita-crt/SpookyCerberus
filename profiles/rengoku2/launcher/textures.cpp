@@ -1,5 +1,7 @@
 #include "textures.hpp"
 
+#include "lz.hpp"
+
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #define STBI_WRITE_NO_STDIO
 #include <stb_image.h>
@@ -222,6 +224,36 @@ void TextureLibrary::scan() {
         const char *kind = group == TextureGroup::Scenes ? "Scene " : group == TextureGroup::Models ? "Model " : "File ";
         int count = 0;
         const std::string_view all(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+        // Packed picture lists (the robots' parts' skins).
+        std::vector<std::pair<std::size_t, std::size_t>> packed_ranges;  // not searched again below
+        for (std::size_t at = all.find(".TDL"); at != std::string_view::npos; at = all.find(".TDL", at + 1u)) {
+            if (at < 6u || !is_packed(bytes.data() + at - 6u, bytes.size() - at + 6u)) continue;
+            std::size_t used = 0u;
+            const std::vector<std::uint8_t> list = unpack(bytes.data() + at - 6u, bytes.size() - at + 6u, &used);
+            if (list.size() < 16u || std::memcmp(list.data(), ".TDL", 4) != 0) continue;
+            packed_ranges.emplace_back(at - 6u, at - 6u + used);
+            const std::uint32_t entries = list[4] | (list[5] << 8u) | (list[6] << 16u);
+            for (std::uint32_t k = 0; k < entries && 16u + 24u * k + 24u <= list.size(); ++k) {
+                const std::uint8_t *row = list.data() + 16 + 24 * k;
+                const std::uint32_t size = row[16] | (row[17] << 8u) | (row[18] << 16u), from = row[20] | (row[21] << 8u) | (row[22] << 16u);
+                if (from + size > list.size() || gim_size(list.data() + from, size) == 0u) continue;
+                Gim gim;
+                walk(list.data() + from + 16, list.data() + from + size, gim, 0);
+                if (gim.image.format < 0) continue;
+                const std::string_view picture(reinterpret_cast<const char *>(list.data() + from), size);
+                const auto key = std::make_pair(std::hash<std::string_view>{}(picture), static_cast<std::size_t>(size));
+                if (const auto known = seen.find(key); known != seen.end()) {
+                    ++entries_[known->second].copies;
+                    continue;
+                }
+                seen.emplace(key, entries_.size());
+                TextureEntry entry{std::string(reinterpret_cast<const char *>(row), strnlen(reinterpret_cast<const char *>(row), 16)),
+                                   TextureGroup::Models, file.number, static_cast<std::uint32_t>(at - 6u), static_cast<std::uint32_t>(used),
+                                   gim.image.width, gim.image.height, format_name(gim.image.format), 1, true, from, size};
+                entries_.push_back(std::move(entry));
+            }
+            at += used > 6u ? used - 7u : 0u;
+        }
         // The names the picture lists give (".TDL": count, then 24 bytes each: name, size, where from the list).
         std::map<std::size_t, std::string> listed;
         for (std::size_t at = all.find(".TDL"); at != std::string_view::npos; at = all.find(".TDL", at + 1u)) {
@@ -236,6 +268,7 @@ void TextureLibrary::scan() {
             }
         }
         for (std::size_t at = all.find(kGimMagic); at != std::string_view::npos; at = all.find(kGimMagic, at + 1u)) {
+            if (std::any_of(packed_ranges.begin(), packed_ranges.end(), [at](const auto &r) { return at >= r.first && at < r.second; })) continue;
             const std::size_t size = gim_size(bytes.data() + at, bytes.size() - at);
             if (size == 0u) continue;
             Gim gim;
@@ -284,7 +317,13 @@ std::optional<Image> TextureLibrary::decode(const TextureEntry &entry) const {
         stbi_image_free(pixels);
         return image;
     }
-    std::optional<Image> image = decode_gim(bytes.data(), bytes.size());
+    std::optional<Image> image;
+    if (entry.packed) {
+        const std::vector<std::uint8_t> list = unpack(bytes.data(), bytes.size());
+        if (static_cast<std::size_t>(entry.inner) + entry.inner_size <= list.size()) image = decode_gim(list.data() + entry.inner, entry.inner_size);
+    } else {
+        image = decode_gim(bytes.data(), bytes.size());
+    }
     if (image && entry.group == TextureGroup::Screens) trim_black_bottom(*image);
     return image;
 }

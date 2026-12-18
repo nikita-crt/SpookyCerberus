@@ -91,8 +91,8 @@ struct Model {
     std::vector<Animation> animations;
 };
 
-// A texture by its name ("map_wall02.tm2" asks for "map_wall02").
-using TextureLookup = std::function<std::optional<Image>(const std::string &name)>;
+// A texture by its name ("map_wall02.tm2" asks for "map_wall02") and its place among the model's textures.
+using TextureLookup = std::function<std::optional<Image>(const std::string &name, std::size_t index)>;
 
 std::optional<Model> decode_gmo(const std::uint8_t *data, std::size_t size, const TextureLookup &lookup, std::string &error);
 // The name of the model in a GMO ("" when it has none or it is not one).

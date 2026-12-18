@@ -28,6 +28,8 @@ struct ModelEntry {
     bool packed{};
     int copies{1};
     int shadow = -1;        // levels: the entry of its shadow model
+    // The robots' parts: the packed picture list that goes with the model (its textures, in order); size 0: none.
+    std::uint32_t list_offset{}, list_size{};
 };
 
 class ModelLibrary {

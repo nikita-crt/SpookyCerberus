@@ -9,6 +9,7 @@
 #include <fstream>
 #include <map>
 #include <string_view>
+#include <tuple>
 
 namespace cyborgkitty {
 namespace {
@@ -133,6 +134,16 @@ void ModelLibrary::scan() {
             }
         }
 
+        // Packed picture lists (the robots' parts: one per model, in the models' order).
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> packed_lists;
+        for (std::size_t at = all.find(".TDL"); at != std::string_view::npos; at = all.find(".TDL", at + 1u)) {
+            if (at < 6u || !is_packed(bytes.data() + at - 6u, bytes.size() - at + 6u)) continue;
+            std::size_t used = 0u;
+            const std::vector<std::uint8_t> list = unpack(bytes.data() + at - 6u, bytes.size() - at + 6u, &used);
+            if (list.size() >= 16u && std::memcmp(list.data(), ".TDL", 4) == 0)
+                packed_lists.emplace_back(static_cast<std::uint32_t>(at - 6u), static_cast<std::uint32_t>(used));
+        }
+        std::size_t robot = 0;
         // The models, in the order the file has them.
         struct Found {
             std::string name;
@@ -173,6 +184,8 @@ void ModelLibrary::scan() {
                 else if (!shadow) entry.group = ModelGroup::LevelPieces;
             } else if (starts(model.name, "ch")) {
                 entry.group = ModelGroup::Robots, entry.label = robot_label(model.name);
+                if (model.packed && robot < packed_lists.size()) std::tie(entry.list_offset, entry.list_size) = packed_lists[robot];
+                ++robot;
             } else if (starts(model.name, "Boss")) {
                 entry.group = ModelGroup::Bosses;
                 entry.label = model.name.substr(0, model.name.find("_ALL"));
@@ -240,7 +253,23 @@ std::optional<Model> ModelLibrary::load(const ModelEntry &entry, std::string &er
         return std::nullopt;
     }
     const int number = entry.number;
-    const TextureLookup lookup = [this, number](const std::string &name) -> std::optional<Image> {
+    // A robot part's own pictures, in order.
+    std::vector<std::optional<Image>> own;
+    if (entry.list_size != 0u)
+        if (const ArchiveEntry *file = archive_.find(entry.number)) {
+            const std::vector<std::uint8_t> packed = archive_.read(*file, entry.list_offset, entry.list_size);
+            const std::vector<std::uint8_t> list = unpack(packed.data(), packed.size());
+            if (list.size() >= 16u) {
+                const std::uint32_t count = std::min<std::uint32_t>(u32(list.data() + 4), 64u);
+                for (std::uint32_t k = 0; k < count && 16u + 24u * k + 24u <= list.size(); ++k) {
+                    const std::uint8_t *row = list.data() + 16 + 24 * k;
+                    const std::uint32_t size = u32(row + 16), from = u32(row + 20);
+                    own.push_back(from + size <= list.size() ? decode_gim(list.data() + from, size) : std::nullopt);
+                }
+            }
+        }
+    const TextureLookup lookup = [this, number, &own](const std::string &name, std::size_t index) -> std::optional<Image> {
+        if (index < own.size() && own[index]) return own[index];
         const auto low = std::lower_bound(pictures_.begin(), pictures_.end(), name,
                                           [](const auto &item, const std::string &key) { return item.first < key; });
         const Picture *best = nullptr;
