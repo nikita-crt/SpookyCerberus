@@ -54,6 +54,15 @@ Para todo lo demás del runtime (variables `PSPRECOMP_*`, menú F1, renderer) va
 
 ## Estado (2026-12-17)
 
-Arranca: crea su hilo principal, reserva memoria, manda las primeras listas del GE y lee el control. Se detiene en
-el primer `vrnds` (VFPU sin traducir). Faltan en el traductor: `vrnds`/`vrndf1` (azar; 158 sitios, partículas) y
-`vcrs.t` (producto cruz, 2 sitios). Después: archivos DATA, `sceMpeg`, `sceAtrac3plus`, `sceLibFont`, `sceUtility`.
+Llega al primer nivel: logos de Konami/Hudson, título (fondo en video), nombre (OSK), nivel 1 y menú de estado.
+En el título **círculo** acepta (estilo japonés). Guion headless hasta el nivel:
+`PSPRECOMP_INPUT_SCRIPT=1500-1520=0x2000,1800-1815=0x2000,2100-2115=0x2000` (nivel hacia el cuadro ~2400).
+
+- Kernel propio en `host/rengoku_kernel.inc` (semáforos, event flags, sleep/wakeup, lecturas async, interrupción
+  VBlank: el juego cuenta cuadros en su handler `0x088838F8`).
+- `host/rengoku_atrac.cpp` (música), `host/rengoku_mpeg.cpp` (videos PSMF, FFmpeg), `host/rengoku_utility.cpp`
+  (OSK con `PSPRECOMP_PLAYER_NAME`; red/compartir/navegador se cierran como cancelados).
+- Renderer: sprites girados (`accumulate_gpu_rectangle`) y texturas dentro de un target (`find_texture_target`:
+  el brillo copia la pantalla en columnas de 32 px).
+- Depuración: `PSPRECOMP_THREAD_DUMP=<cuadro>`, `PSPRECOMP_MPEG_DUMP=<archivo>`, `PSPRECOMP_MPEG_ES_DUMP=<archivo>`.
+- Falta: `sceLibFont`, guardar (probar `sceUtilitySavedata`), el resto del juego y el DLC; OSK interactivo.

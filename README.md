@@ -49,12 +49,15 @@ Ocean Crab itself is untouched. Everything specific to Rengoku II lives here, in
 | Own profile on Ocean Crab's runtime (`Rengoku2Native`) | ✅ |
 | Kernel parts SpongeBob never used: semaphores, event flags, sleeping threads, async reads | ✅ |
 | Boot: main thread, memory, first GE display lists, controller | ✅ |
-| VFPU instructions still missing in the translator: `vrnds`/`vrndf1` (random numbers), `vcrs.t` (cross product) | ⏳ |
-| Game archives (`DATA000–005.BIN`) | 🔜 |
-| Movies (`sceMpeg`, H.264 in PSMF) | 🔜 |
-| Music (`sceAtrac3plus`) | 🔜 |
-| Fonts (`sceLibFont`) and system dialogs (`sceUtility`) | 🔜 |
-| Title screen → gameplay → DLC | 🔜 |
+| VFPU instructions the translator lacked: `vrnds`/`vrndf1` (random numbers), `vcrs.t`, `vdet.p` | ✅ |
+| VBlank interrupt handler (the game counts frames there) | ✅ |
+| Game archives (`DATA000–005.BIN`) | ✅ |
+| Movies (`sceMpeg`: H.264 + ATRAC3plus in PSMF, decoded with FFmpeg) | ✅ |
+| Music (`sceAtrac3plus`, FFmpeg) | ✅ |
+| On-screen keyboard for the player's name (`PSPRECOMP_PLAYER_NAME`); other system dialogs close as cancelled | ✅ |
+| Konami/Hudson logos → title screen → name → first level, menus | ✅ |
+| Screen-copy glow effect (textures read from inside the screen) | ✅ |
+| Fonts (`sceLibFont`), saving, the rest of the game, DLC | 🔜 |
 
 ## How it works
 
