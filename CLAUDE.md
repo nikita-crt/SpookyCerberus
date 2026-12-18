@@ -83,4 +83,7 @@ En el título **círculo** acepta (estilo japonés). Guion headless hasta el niv
 - Depuración: `PSPRECOMP_THREAD_DUMP=<cuadro>`, `PSPRECOMP_MPEG_DUMP=<archivo>`, `PSPRECOMP_MPEG_ES_DUMP=<archivo>`,
   `PSPRECOMP_GE_LIST_DRAWS=<cuadro>` (cada dibujo de ese cuadro con su número) y `PSPRECOMP_GE_SKIP_DRAWS=<a>-<b>`
   (los omite: bisección por número de dibujo, la forma más rápida de saber quién pinta algo).
+- Menú F1 adaptado: Cyborg Kitty (versión de `launcher/CMakeLists.txt`) | Settings | Game | Developer (texturas). Lo de
+  SpongeBob (trucos, co-op, niveles, distancia de dibujo, 60 fps, cámara con stick...) se quitó: su código usaba
+  direcciones de SpongeBob. Modo foto sí (cámara libre), sin congelar el mundo. Datos en `~/.local/share/cyborgkitty`.
 - Falta: `sceLibFont`, guardar (probar `sceUtilitySavedata`), el resto del juego y el DLC; OSK interactivo.
