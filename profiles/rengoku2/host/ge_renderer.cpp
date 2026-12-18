@@ -3251,11 +3251,19 @@ void accumulate_gpu_rectangle(const GeGpuDrawDescriptor &draw,
                            alpha, 0u, effective_draw.texture_env, fog_factor, fog, q};
     };
 
+    // Rotated sprites: when the two corners run in opposite directions on x and y
+    // (top-right to bottom-left, or the reverse), the PSP turns the texture 90
+    // degrees, swapping the other two corners' texture coordinates (PPSSPP's
+    // RotateUV). Rengoku II stores the last 16 rows of its 480x272 backgrounds
+    // sideways in a 512x256 texture and draws them this way.
+    const bool rotated = (a.x < b.x && a.y > b.y) || (a.x > b.x && a.y < b.y);
+    const float top_right_u = rotated ? a.u : b.u, top_right_v = rotated ? b.v : a.v;
+    const float bottom_left_u = rotated ? b.u : a.u, bottom_left_v = rotated ? a.v : b.v;
     const GeGpuVertex p00 = make(a.x, a.y, a.z, a.u, a.v, a.q, a.fog_factor);
-    const GeGpuVertex p10 = make(b.x, a.y, mid_z, b.u, a.v, mid_q,
+    const GeGpuVertex p10 = make(b.x, a.y, mid_z, top_right_u, top_right_v, mid_q,
                                   (a.fog_factor + b.fog_factor) * 0.5f);
     const GeGpuVertex p11 = make(b.x, b.y, b.z, b.u, b.v, b.q, b.fog_factor);
-    const GeGpuVertex p01 = make(a.x, b.y, mid_z, a.u, b.v, mid_q,
+    const GeGpuVertex p01 = make(a.x, b.y, mid_z, bottom_left_u, bottom_left_v, mid_q,
                                   (a.fog_factor + b.fog_factor) * 0.5f);
     const std::array<GeGpuVertex, 6> triangles{{p00, p10, p11, p00, p11, p01}};
     ge_gpu_backend_accumulate_color_triangles(effective_draw, triangles);
