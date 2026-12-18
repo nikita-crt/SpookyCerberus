@@ -119,8 +119,51 @@ void extract_everything(const Locations &where, const fs::path &out, Progress &p
         if (write_bytes(out / "textures" / kFolders[static_cast<int>(entry.group)] / (file_stem(entry.name) + ".png"), png.data(), png.size()))
             ++saved;
     }
-    progress.say("Saved " + std::to_string(saved) + " of " + std::to_string(textures.entries().size()) +
-                 " pictures, the music and the movies in " + out.string());
+    // The sound effects, as WAV.
+    std::size_t effects = 0u;
+    for (const SoundEntry &sound : find_sounds(archive, {}))
+        if (const ArchiveEntry *entry = archive.find(sound.number)) {
+            const std::vector<std::uint8_t> bytes = archive.read(*entry, sound.offset, sound.size);
+            if (const std::optional<Sound> decoded = decode_vag(bytes.data(), bytes.size())) {
+                const std::vector<std::uint8_t> wave = wave_file(*decoded);
+                effects += write_bytes(out / "sounds" / (file_stem(sound.name) + ".wav"), wave.data(), wave.size()) ? 1u : 0u;
+            }
+        }
+    // The text, a file per book.
+    for (const TextBook &book : read_texts(archive)) {
+        std::string text = book.title + "\n" + book.about + "\n\n";
+        for (const TextLine &line : book.lines) {
+            text += "[" + std::to_string(line.record) + "]\n";
+            for (int l = 0; l < kLanguages; ++l)
+                if (!line.text[l].empty()) text += std::string(kLanguageNames[l]) + ": " + plain_text(line.text[l]) + "\n";
+            text += "\n";
+        }
+        write_bytes(out / "text" / (file_stem(book.title) + ".txt"), reinterpret_cast<const std::uint8_t *>(text.data()), text.size());
+    }
+    // The models and levels, for Blender.
+    progress.say("Looking for models...");
+    ModelLibrary models(archive);
+    while (!models.ready()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    std::size_t exported = 0u, listed = 0u;
+    std::set<fs::path> used;
+    for (const ModelEntry &entry : models.entries()) {
+        if (entry.label.empty()) continue;  // a level's shadow: goes with its level
+        ++listed;
+        std::string error;
+        const bool level = entry.group == ModelGroup::Levels;
+        const std::optional<Model> model = level ? models.load_level(entry, error) : models.load(entry, error);
+        if (!model) continue;
+        const fs::path folder = out / "models" / file_stem(group_name(entry.group));
+        fs::path file = folder / (file_stem(entry.name.empty() ? entry.label : entry.name) + ".glb");
+        for (int copy = 2; used.contains(file); ++copy)
+            file = folder / (file_stem(entry.name.empty() ? entry.label : entry.name) + " (" + std::to_string(copy) + ").glb");
+        used.insert(file);
+        exported += export_glb(*model, 0u, file).empty() ? 1u : 0u;
+        progress.say("Models: " + std::to_string(exported) + " of " + std::to_string(listed));
+    }
+    progress.say("Saved " + std::to_string(saved) + " of " + std::to_string(textures.entries().size()) + " pictures, " +
+                 std::to_string(exported) + " models and levels, " + std::to_string(effects) +
+                 " sound effects, the text, the music and the movies in " + out.string());
 }
 
 int terminal(const Locations &where, int argc, char **argv) {

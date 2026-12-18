@@ -453,7 +453,7 @@ std::string json_string(const std::string &text) {
     std::string out = "\"";
     for (const unsigned char c : text) {
         if (c == '"' || c == '\\') out += '\\', out += static_cast<char>(c);
-        else if (c < 0x20u) {
+        else if (c < 0x20u || c >= 0x80u) {  // the game's names are not UTF-8: each byte as itself (Latin-1)
             char code[8];
             std::snprintf(code, sizeof code, "\\u%04x", c);
             out += code;

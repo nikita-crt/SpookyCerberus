@@ -7,6 +7,11 @@ From 0.80.2 down, the entries are Ocean Crab's, the project Cyborg Kitty is fork
 ### Added
 - The robots' parts wear their skins in Models, and the skins (about 170 more pictures, 845 in all) are in Textures:
   each part's pictures come packed in a list after the models, in the same order.
+- `CyborgKitty --extract <folder>` also saves every model and level for Blender (.glb), the sound effects (WAV) and the
+  text.
+
+### Fixed
+- Exported models whose bones have non-English names were not valid glTF files (Blender refused them).
 
 ## 0.0.2 (Cyborg Kitty)
 
