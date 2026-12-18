@@ -909,7 +909,9 @@ void register_other_stubs(psprecomp::Runtime &rt) {
         if (!online) apply_input_script(script, frame_present_count, buttons, analog_x, analog_y, &camera_x, &camera_y);
         for (std::uint32_t i = 0u; i < count; ++i) {
             const std::uint32_t sample = destination + i * kSampleSize;
-            rt.memory().store32(sample, 0u);              // TimeStamp
+            // TimeStamp: moves forward with every sample, as on the PSP.
+            static std::uint32_t pad_clock = 0u;
+            rt.memory().store32(sample, pad_clock += 16683u);
             rt.memory().store32(sample + 4u, buttons);    // Buttons (PSP bitmask)
             rt.memory().store8(sample + 8u, analog_x);  // Lx
             rt.memory().store8(sample + 9u, analog_y);  // Ly
@@ -1418,9 +1420,18 @@ const char *thread_state_name(ThreadState state) {
 void dump_thread_state() {
     std::cerr << "[thread] === FINAL STATE ===\n";
     for (auto &[uid, rec] : thread_table.threads) {
-        std::cerr << "[thread] uid=" << uid
+        std::cerr << "[thread] uid=" << uid << " \"" << rec.name << "\""
                   << " state=" << thread_state_name(rec.state)
                   << " entry=" << psprecomp::hex32(rec.entry)
+                  << " prio=" << rec.priority
+                  << " pc=" << psprecomp::hex32(rec.context.pc)
+                  << " ra=" << psprecomp::hex32(rec.context.gpr[31])
+                  << " sema=" << psprecomp::hex32(rec.waiting_on_sema)
+                  << " flag=" << psprecomp::hex32(rec.waiting_on_flag)
+                  << " mutex=" << psprecomp::hex32(rec.waiting_on_mutex)
+                  << " thread=" << rec.waiting_on_thread
+                  << " sleeping=" << rec.sleeping
+                  << " wake_at=" << rec.wake_at_us
                   << " exit=" << rec.exit_status << "\n";
     }
     std::cerr << "[thread] current_uid=" << thread_table.current_uid << "\n";
@@ -2639,6 +2650,15 @@ void register_display_hle(psprecomp::Runtime &rt) {
             std::this_thread::sleep_for(std::chrono::milliseconds(16));
         }
         adhoc_tick(rt, ctx);   // ad hoc wireless
+        // PSPRECOMP_THREAD_DUMP=<frame>: print every thread and what it waits on.
+        static const std::uint64_t thread_dump_at = [] {
+            const char *text = std::getenv("PSPRECOMP_THREAD_DUMP");
+            return text != nullptr ? std::strtoull(text, nullptr, 10) : 0ull;
+        }();
+        if (thread_dump_at != 0u && frame_present_count == thread_dump_at) {
+            static bool done = false;
+            if (!done) { done = true; std::cerr << "[thread] dump at frame " << frame_present_count << " virtual=" << virtual_time_us << "\n"; dump_thread_state(); }
+        }
         if (vblank_wait_count % 100u == 0u) {
             std::cerr << "[display] wait_vblank count=" << vblank_wait_count
                       << " pc=" << psprecomp::hex32(ctx.gpr[31]) << "\n";
