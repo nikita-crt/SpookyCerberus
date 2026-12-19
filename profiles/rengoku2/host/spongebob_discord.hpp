@@ -25,6 +25,9 @@ void discord_set_enabled(bool enabled);
 [[nodiscard]] bool discord_enabled() noexcept;
 // "Connected", "Discord is not running", ... for F1.
 [[nodiscard]] std::string discord_status();
+
+// Whether this build has a Discord application (CMake CYBORGKITTY_DISCORD_APP_ID); the menu hides it otherwise.
+[[nodiscard]] bool discord_available();
 void discord_shutdown();
 
 }  // namespace spongebob

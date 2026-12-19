@@ -440,6 +440,8 @@ bool discord_enabled() noexcept {
     return g_enabled;
 }
 
+bool discord_available() { return !std::string_view(CYBORGKITTY_DISCORD_APP_ID).empty(); }
+
 std::string discord_status() {
     if (std::string_view(CYBORGKITTY_DISCORD_APP_ID).empty()) return "Not in this build";
     if (!allowed()) return "Off for this run (PSPRECOMP_DISCORD)";

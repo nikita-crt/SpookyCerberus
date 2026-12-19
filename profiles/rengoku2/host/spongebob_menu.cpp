@@ -515,15 +515,17 @@ void draw_menu_bar() {
         if (const char *update = std::getenv("OCEANCRAB_UPDATE_AVAILABLE"); update != nullptr && *update != '\0')
             ImGui::TextColored(ImVec4(1.f, 0.85f, 0.4f, 1.f), "Cyborg Kitty %s is available: quit, and update it from the launcher.",
                                update);
-        ImGui::Separator();
-        bool discord = discord_enabled();
-        if (ImGui::Checkbox("Show on Discord", &discord)) {
-            spongebob_render_configuration_mutable().discord.rich_presence = discord;
-            save_spongebob_setting("Discord", "RichPresence", discord ? "true" : "false");
-            discord_set_enabled(discord);
+        if (discord_available()) {  // only in builds with Cyborg Kitty's Discord application
+            ImGui::Separator();
+            bool discord = discord_enabled();
+            if (ImGui::Checkbox("Show on Discord", &discord)) {
+                spongebob_render_configuration_mutable().discord.rich_presence = discord;
+                save_spongebob_setting("Discord", "RichPresence", discord ? "true" : "false");
+                discord_set_enabled(discord);
+            }
+            ImGui::SetItemTooltip("Discord shows the floor you are on and your health, through the Discord app on this computer.");
+            ImGui::TextDisabled("  %s", discord_status().c_str());
         }
-        ImGui::SetItemTooltip("Discord shows the floor you are on and your health, through the Discord app on this computer.");
-        ImGui::TextDisabled("  %s", discord_status().c_str());
         ImGui::Separator();
         if (ImGui::MenuItem("Close menu", "F1")) g_open = false;
         restart_button(true);
