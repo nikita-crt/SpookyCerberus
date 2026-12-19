@@ -110,8 +110,20 @@ funcionaran (nivel en ~2400) ya no sirven.
 - **60 fps**: el juego termina cada cuadro en `0x08883F6C` esperando VBlanks hasta que `GetVcount` avanza el byte
   `0x08AB15E8` (2 en los niveles = 30 fps). Ponerlo en 1 da 60 fps, **pero la lógica avanza un paso fijo por cuadro**
   (verificado: el cuadro N es idéntico a 30 y a 60), así que va al doble de velocidad (igual que el parche de PPSSPP).
-  Solo `PSPRECOMP_FRAME_RATE=60[@cuadro]` lo activa (experimentos); `[Timing] FrameRate` se ignora. 60 reales =
-  cuadros intermedios (interpolación), pendiente.
+  Solo `PSPRECOMP_FRAME_RATE=60[@cuadro]` lo activa (experimentos); `[Timing] FrameRate` se ignora.
+- **Movimiento suave / 60 fps reales** (`[Rendering] FrameInterpolation`, F1 › Graphics › Motion, `PSPRECOMP_INTERPOLATE=0|1`
+  fuerza; `ge_gpu_backend_finish_color_frame` en `ge_gpu_backend_vulkan.cpp`): la lógica sigue a 30; al llegar el cuadro N se
+  guarda y en ese VBlank se dibuja el de en medio entre N-1 y N (cada batch se empareja con el de N-1 por orden + textura +
+  destino + nº de vértices; el destino "pantalla mostrada" cuenta igual en los dos búferes del doble búfer), promediando la
+  matriz y los vértices (ya posados por el skinning: las animaciones también salen suaves); en el VBlank siguiente, N. 2D
+  (through) y clears tal cual; si la matriz salta > 35 % (corte de cámara), N. Menús que ya van a 60 (1 VBlank) no se tocan.
+  Solo ventana Vulkan directa, sin pantalla dividida. Costo: ~17 ms de retraso, el doble de GPU (GTX 1650 a 6x + MSAA 4x
+  sigue en 60 con ~6 ms libres). `PSPRECOMP_INTERPOLATE_LOG` cuenta batches emparejados; `PSPRECOMP_WINDOW_SHOT_RANGE=a-b`
+  captura **cada** imagen presentada en esos cuadros del juego (también las intermedias).
+- **Memoria de GPU llena** (p. ej. 3 juegos a 6x + MSAA 4x en 4 GB): `create_image`/`ensure_target` limpian lo que dejaron a
+  medias, liberan texturas viejas y targets sin usar 10 s y reintentan; si no alcanza, bajan MSAA (luego resolución) solo esa
+  corrida. Antes salía ruido de colores en los pasillos toda la corrida. Los errores del renderer (`runtime_log_error`) salen
+  por consola (5 de cada tipo). **Pruebas en paralelo: máximo 2** igual (gamescope se cuelga con más).
 - **Efectos gráficos** (F1 › Graphics, solo ventana Vulkan): todos probados en el nivel 1. El mundo de Rengoku mide ~1000×
   el de SpongeBob (near 100, niebla de 64 000 a 768 000; `PSPRECOMP_FOG_LOG`), así que la oclusión ambiental escala por
   `kDepthWorldScale` = 1000 y pide un margen de 0.02 (la profundidad gruesa hacía "rugosos" los pisos planos);
