@@ -28,6 +28,7 @@
 #include "spongebob_rooms.hpp"
 #include "spongebob_shared_world.hpp"
 #include "spongebob_discord.hpp"
+#include "rengoku_floor.hpp"
 #include "rengoku_keyboard.hpp"
 
 #include <SDL.h>
@@ -357,6 +358,55 @@ void controls_menu() {
 
 void restart_button(bool menu_item);  // below, next to the menu bar
 
+// F1 > Game > Floor select: any floor of the story tower or of H.E.A.V.E.N. (rengoku_floor.hpp).
+void floor_select() {
+    static int tower = static_cast<int>(kStoryTower);
+    static int floor = 0;
+    ImGui::SeparatorText("Floor select");
+    const FloorPlace here = floor_here();
+    const bool in_tower = floor_count(here.tower) > 0u;
+    if (in_tower)
+        ImGui::Text("You are in: %s, %s (room %u)", tower_name(here.tower).c_str(),
+                    floor_name(here.tower, here.floor).c_str(), here.room);
+    else if (here.tower != 0u)
+        ImGui::Text("You are in: %s", tower_name(here.tower).c_str());
+    else
+        ImGui::TextDisabled("Start or continue a game first.");
+
+    ImGui::SetNextItemWidth(220.0f);
+    if (ImGui::BeginCombo("Tower", tower_name(static_cast<std::uint32_t>(tower)).c_str())) {
+        for (std::uint32_t t = kStoryTower; t <= kHeavenC; ++t)
+            if (ImGui::Selectable(tower_name(t).c_str(), tower == static_cast<int>(t))) {
+                tower = static_cast<int>(t);
+                floor = 0;
+            }
+        ImGui::EndCombo();
+    }
+    const std::uint32_t count = floor_count(static_cast<std::uint32_t>(tower));
+    floor = std::clamp(floor, 0, static_cast<int>(count) - 1);
+    ImGui::SetNextItemWidth(320.0f);
+    if (ImGui::BeginCombo("Floor", floor_name(static_cast<std::uint32_t>(tower), static_cast<std::uint32_t>(floor)).c_str(),
+                          ImGuiComboFlags_HeightLarge)) {
+        for (std::uint32_t f = 0u; f < count; ++f)
+            if (ImGui::Selectable(floor_name(static_cast<std::uint32_t>(tower), f).c_str(), floor == static_cast<int>(f)))
+                floor = static_cast<int>(f);
+        ImGui::EndCombo();
+    }
+    ImGui::BeginDisabled(!in_tower);
+    if (ImGui::Button("Go there")) {
+        floor_request(static_cast<std::uint32_t>(tower), static_cast<std::uint32_t>(floor));
+        g_open = false;  // the game has to run to get there
+    }
+    ImGui::EndDisabled();
+    if (floor_request_pending()) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("On its way: it goes as soon as you are walking around.");
+    }
+    ImGui::TextDisabled("The game loads the floor its own way: some floors start with a scene (press circle).\n"
+                        "Your progress (bosses beaten, doors, items) stays as it is. H.E.A.V.E.N. has its own\n"
+                        "rules about gear: keep a save from before going there.");
+}
+
 void game_menu() {
     GameControl &g = game_control();
     const auto toggle = [](const char *label, std::atomic<bool> &flag) {
@@ -372,6 +422,7 @@ void game_menu() {
     }
     ImGui::SameLine();
     ImGui::TextDisabled("Photos go to %s", photo_folder().string().c_str());
+    floor_select();
     ImGui::SeparatorText("Saved games");
     if (memory_stick_root().empty())
         ImGui::TextDisabled("No Memory Stick: this run does not save.");

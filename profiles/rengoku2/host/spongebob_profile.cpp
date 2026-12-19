@@ -4,6 +4,7 @@
 #include "rengoku_mpeg.hpp"
 #include "rengoku_utility.hpp"
 #include "rengoku_font.hpp"
+#include "rengoku_floor.hpp"
 #include "spongebob_sas.hpp"
 #include "spongebob_camera_stick.hpp"
 #include "spongebob_audio_output.hpp"
@@ -2794,6 +2795,7 @@ void register_display_hle(psprecomp::Runtime &rt) {
         const std::uint64_t next_vblank = (virtual_time_us / kVblankPeriodUs + 1u) * kVblankPeriodUs;
         pace_virtual_time_to_wall_clock(next_vblank);
         spongebob_profile_tick(rt);
+        floor_tick(rt, frame_present_count);  // Rengoku II: floor select / PSPRECOMP_FLOOR_LOG
         suspend_for_wakeup(rt, ctx, next_vblank);
     };
 
