@@ -17,7 +17,7 @@
 namespace spookycerberus {
 
 struct Locations {
-    std::filesystem::path engine;      // Rengoku2Native
+    std::filesystem::path engine;      // LegoHPNative
     std::filesystem::path translator;  // psp_recomp
     std::filesystem::path share;       // headers, flags, font
     std::filesystem::path toolchain;   // the bundled compiler; may not exist

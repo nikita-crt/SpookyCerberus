@@ -1,6 +1,6 @@
 # The Spooky Cerberus launcher (adapted from Ocean Crab's): reads the player's own disc
 # image, compiles the game on their machine and starts it. Install layout (the AppImage's usr/):
-#   bin/SpookyCerberus  libexec/spookycerberus/{Rengoku2Native,psp_recomp}  share/spookycerberus/
+#   bin/SpookyCerberus  libexec/spookycerberus/{LegoHPNative,psp_recomp}  share/spookycerberus/
 
 # The generated code must see the same definitions as the engine: they change
 # inline code in the shared headers.
@@ -52,7 +52,7 @@ if(WIN32)
     # No console window, and nothing else to carry next to it.
     target_link_options(SpookyCerberus PRIVATE -mwindows -static)
     target_link_options(psp_recomp PRIVATE -static)
-    foreach(program SpookyCerberus psp_recomp Rengoku2Native)
+    foreach(program SpookyCerberus psp_recomp LegoHPNative)
         target_sources(${program} PRIVATE ${CMAKE_SOURCE_DIR}/packaging/windows/spookycerberus.rc)
     endforeach()
 else()
@@ -60,11 +60,11 @@ else()
     set(LAUNCHER_ENGINE libexec/spookycerberus)
     set(LAUNCHER_SHARE share/spookycerberus)
     set_target_properties(SpookyCerberus PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
-    set_target_properties(Rengoku2Native PROPERTIES INSTALL_RPATH "$ORIGIN/../../lib")
+    set_target_properties(LegoHPNative PROPERTIES INSTALL_RPATH "$ORIGIN/../../lib")
 endif()
 install(TARGETS SpookyCerberus RUNTIME DESTINATION ${LAUNCHER_BIN})
 # ARCHIVE (Windows): what the compiled game links against.
-install(TARGETS Rengoku2Native psp_recomp RUNTIME DESTINATION ${LAUNCHER_ENGINE} ARCHIVE DESTINATION ${LAUNCHER_ENGINE})
+install(TARGETS LegoHPNative psp_recomp RUNTIME DESTINATION ${LAUNCHER_ENGINE} ARCHIVE DESTINATION ${LAUNCHER_ENGINE})
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/include/psprecomp DESTINATION ${LAUNCHER_SHARE}/include)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/game-flags.txt DESTINATION ${LAUNCHER_SHARE})
 install(FILES logo.bmp icon.bmp DESTINATION ${LAUNCHER_SHARE})

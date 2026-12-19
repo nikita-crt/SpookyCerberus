@@ -53,7 +53,7 @@ LangString Blocked ${LANG_SPANISH} "Falta CyborgKitty.exe después de instalar: 
 
 Section
     !insertmacro WaitFree launcher "$INSTDIR\CyborgKitty.exe"
-    !insertmacro WaitFree game "$INSTDIR\engine\Rengoku2Native.exe"
+    !insertmacro WaitFree game "$INSTDIR\engine\LegoHPNative.exe"
     RMDir /r "$INSTDIR"
     SetOutPath "$INSTDIR"
     File /r "${APP}\*"

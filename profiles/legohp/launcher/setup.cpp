@@ -184,13 +184,13 @@ Locations find_locations() {
     Locations where;
 #ifdef _WIN32
     const fs::path root = executable_path().parent_path();
-    where.engine = root / "engine" / "Rengoku2Native.exe";
+    where.engine = root / "engine" / "LegoHPNative.exe";
     where.translator = root / "engine" / "psp_recomp.exe";
     where.share = root / "share";
     where.toolchain = root / "toolchain";
 #else
     const fs::path usr = executable_path().parent_path().parent_path();
-    where.engine = usr / "libexec" / "spookycerberus" / "Rengoku2Native";
+    where.engine = usr / "libexec" / "spookycerberus" / "LegoHPNative";
     where.translator = usr / "libexec" / "spookycerberus" / "psp_recomp";
     where.share = usr / "share" / "spookycerberus";
     where.toolchain = usr / "toolchain";
