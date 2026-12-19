@@ -28,6 +28,7 @@
 #include "spongebob_rooms.hpp"
 #include "spongebob_shared_world.hpp"
 #include "spongebob_discord.hpp"
+#include "rengoku_keyboard.hpp"
 
 #include <SDL.h>
 #include <imgui.h>
@@ -607,6 +608,8 @@ PlayerCheats take_local_cheats() {
 
 void menu_handle_event(const SDL_Event &event) {
     if (!g_ready) return;
+    // The name keyboard comes first: typing there must not open menus or move the game.
+    if (keyboard_handle_event(event)) return;
     // Settings > Controls is waiting for a key: take this press.
     if (g_open && g_capture_action >= 0 && event.type == SDL_KEYDOWN && event.key.repeat == 0) {
         const SDL_Scancode code = event.key.keysym.scancode;
@@ -644,7 +647,7 @@ void menu_draw_vulkan(void *command_buffer) {
 }
 
 bool menu_build() {
-    if (!g_ready || (!g_open && !g_show_textures && !photo_mode_active())) return false;
+    if (!g_ready || (!g_open && !g_show_textures && !photo_mode_active() && !keyboard_active())) return false;
     if (g_vulkan)
         ImGui_ImplVulkan_NewFrame();
     else
@@ -655,6 +658,7 @@ bool menu_build() {
     if (g_open) restart_question();
     if (g_show_textures) texinspect::window(&g_show_textures);
     photo_overlay();
+    keyboard_draw();
     if (g_open && !g_debug_panel.empty()) {
         ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Once);
         bool keep = true;

@@ -3,8 +3,9 @@
 // Every dialog follows the same steps: InitStart -> GetStatus says Init, then
 // Visible -> Update while visible -> Quit -> ShutdownStart -> Finished -> None.
 //
-// * The on-screen keyboard (OSK) asks for the player's name. It answers at once
-//   with PSPRECOMP_PLAYER_NAME, or with the text the game suggests.
+// * The on-screen keyboard (OSK) asks for the player's name: the player types it
+//   (rengoku_keyboard.cpp). PSPRECOMP_PLAYER_NAME, or a test run, answers at once;
+//   PSPRECOMP_KEYBOARD=1|0 forces the keyboard on or off.
 // * Network setup and game sharing do not exist here: they close at once as
 //   "cancelled", which the game handles like a player backing out.
 // * The web browser opens the archived official site in the computer's browser,
@@ -13,6 +14,7 @@
 // Layouts follow the PSP library as PPSSPP documents it (used only as the reference).
 
 #include "rengoku_utility.hpp"
+#include "rengoku_keyboard.hpp"
 
 #include <SDL.h>
 
@@ -28,6 +30,9 @@ extern char **environ;
 #include "psprecomp/common.hpp"
 
 #include <cstdlib>
+#include <fstream>
+#include <optional>
+#include <vector>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -73,28 +78,97 @@ void write_utf16(psprecomp::GuestMemory &memory, std::uint32_t address, const st
 // SceUtilityOskData: ..., inputType +0x10, lines +0x14, desc* +0x1C, inText* +0x20,
 // outTextLength +0x24, outText* +0x28, result +0x2C, outTextLimit +0x30.
 
-void answer_keyboard(psprecomp::GuestMemory &memory, std::uint32_t parameters) {
-    const std::uint32_t count = memory.load32(parameters + 0x30u);
-    const std::uint32_t fields = memory.load32(parameters + 0x34u);
-    for (std::uint32_t i = 0u; i < count && i < 4u && fields != 0u; ++i) {
-        const std::uint32_t field = fields + i * 0x34u;
-        const std::string prompt = read_utf16(memory, memory.load32(field + 0x1Cu));
-        const std::string suggested = read_utf16(memory, memory.load32(field + 0x20u));
-        std::uint32_t limit = memory.load32(field + 0x30u);
-        const std::uint32_t length = memory.load32(field + 0x24u);
-        if (limit == 0u || (length != 0u && length < limit)) limit = length;
-        const char *name = std::getenv("PSPRECOMP_PLAYER_NAME");
-        const std::string answer = name != nullptr && *name != '\0' ? name : suggested;
-        write_utf16(memory, memory.load32(field + 0x28u), answer, limit != 0u ? limit : 17u);
-        memory.store32(field + 0x2Cu, answer == suggested ? 0u : 2u);  // unchanged / changed
-        std::cerr << "[osk] \"" << prompt << "\" suggested \"" << suggested << "\" limit " << limit
-                  << " -> \"" << answer << "\"\n";
+// Who answers: a replay gives back what the recording typed, after as many
+// updates as it took then (so the game sees the same frames); PSPRECOMP_PLAYER_NAME
+// or a test run answers at once; otherwise the player types it
+// (rengoku_keyboard.cpp). A recording keeps each answer in <recording>.keyboard,
+// one "<updates><tab><name>" line per keyboard.
+struct KeyboardAnswer { std::uint32_t updates{}; std::string text; };
+
+std::vector<KeyboardAnswer> recorded_answers() {
+    std::vector<KeyboardAnswer> list;
+    const char *replay = std::getenv("PSPRECOMP_INPUT_REPLAY");
+    if (replay == nullptr || *replay == '\0') return list;
+    std::ifstream file(std::string(replay) + ".keyboard");
+    for (std::string line; std::getline(file, line);) {
+        const std::size_t tab = line.find('\t');
+        if (tab == std::string::npos) continue;
+        list.push_back({static_cast<std::uint32_t>(std::strtoul(line.c_str(), nullptr, 10)), line.substr(tab + 1u)});
     }
-    memory.store32(parameters + kCommonResult, 0u);
+    if (!list.empty()) std::cerr << "[osk] " << list.size() << " typed answer(s) from " << replay << ".keyboard\n";
+    return list;
 }
 
-void cancel(psprecomp::GuestMemory &memory, std::uint32_t parameters) {
+bool is_test_run() {
+    const auto set = [](const char *name) { const char *v = std::getenv(name); return v != nullptr && *v != '\0'; };
+    const char *driver = std::getenv("SDL_VIDEODRIVER");
+    return set("PSPRECOMP_INPUT_SCRIPT") || set("PSPRECOMP_INPUT_REPLAY") || set("PSPRECOMP_SIMULATE_BUTTON") ||
+           (driver != nullptr && std::string(driver) == "offscreen");
+}
+
+struct KeyboardSession {
+    bool open{};
+    std::uint32_t updates{};
+    std::optional<KeyboardAnswer> recorded;  // replaying this one
+};
+
+// Called on every Update while the keyboard is visible; true when answered.
+bool answer_keyboard(psprecomp::GuestMemory &memory, std::uint32_t parameters) {
+    static std::vector<KeyboardAnswer> replay = recorded_answers();
+    static std::size_t replay_next = 0u;
+    static KeyboardSession session;
+    const std::uint32_t count = memory.load32(parameters + 0x30u);
+    const std::uint32_t fields = memory.load32(parameters + 0x34u);
+    if (count == 0u || fields == 0u) {
+        memory.store32(parameters + kCommonResult, 0u);
+        return true;
+    }
+    // The first field is the one the player types; Rengoku II has only one.
+    const std::uint32_t field = fields;
+    const std::string prompt = read_utf16(memory, memory.load32(field + 0x1Cu));
+    const std::string suggested = read_utf16(memory, memory.load32(field + 0x20u));
+    // outTextLimit counts characters (Rengoku II: 8); outTextLength is the
+    // buffer, terminator included (17).
+    const std::uint32_t length = memory.load32(field + 0x24u) != 0u ? memory.load32(field + 0x24u) : 17u;
+    std::size_t room = memory.load32(field + 0x30u);
+    if (room == 0u || room > length - 1u) room = length - 1u;
+    const std::uint32_t limit = static_cast<std::uint32_t>(room) + 1u;
+
+    std::optional<std::string> answer;
+    if (!session.open) {
+        session = KeyboardSession{true, 0u, std::nullopt};
+        const char *name = std::getenv("PSPRECOMP_PLAYER_NAME");
+        const char *force = std::getenv("PSPRECOMP_KEYBOARD");
+        const bool interactive = force != nullptr ? std::string(force) != "0" : !is_test_run();
+        if (replay_next < replay.size()) session.recorded = replay[replay_next++];
+        else if (name != nullptr && *name != '\0') answer = name;
+        else if (!interactive) answer = suggested;
+        else keyboard_open(prompt, suggested, room);
+    }
+    ++session.updates;
+    if (session.recorded) {
+        if (session.updates >= session.recorded->updates) answer = session.recorded->text;
+    } else if (!answer) {
+        answer = keyboard_take_result();
+    }
+    if (!answer) return false;
+
+    write_utf16(memory, memory.load32(field + 0x28u), *answer, limit);
+    memory.store32(field + 0x2Cu, *answer == suggested ? 0u : 2u);  // unchanged / changed
+    memory.store32(parameters + kCommonResult, 0u);
+    std::cerr << "[osk] \"" << prompt << "\" suggested \"" << suggested << "\" limit " << room << " -> \""
+              << answer->substr(0, room) << "\" after " << session.updates << " update(s)\n";
+    if (const char *record = std::getenv("PSPRECOMP_INPUT_RECORD"); record != nullptr && *record != '\0') {
+        static std::ofstream file(std::string(record) + ".keyboard");
+        file << session.updates << '\t' << answer->substr(0, room) << std::endl;
+    }
+    session = KeyboardSession{};
+    return true;
+}
+
+bool cancel(psprecomp::GuestMemory &memory, std::uint32_t parameters) {
     memory.store32(parameters + kCommonResult, kResultCancelled);
+    return true;
 }
 
 // --- The web browser ("Official Site" on the title) ---------------------------
@@ -105,17 +179,13 @@ void cancel(psprecomp::GuestMemory &memory, std::uint32_t parameters) {
 // runs (scripted or replayed input, no window) open none unless it is set.
 constexpr const char *kArchivedSite = "https://web.archive.org/web/2007/http://rengoku.jp/psp/top/";
 
-void open_official_site(psprecomp::GuestMemory &memory, std::uint32_t parameters) {
+bool open_official_site(psprecomp::GuestMemory &memory, std::uint32_t parameters) {
     cancel(memory, parameters);
     const char *chosen = std::getenv("PSPRECOMP_OFFICIAL_SITE");
-    const auto set = [](const char *name) { const char *v = std::getenv(name); return v != nullptr && *v != '\0'; };
-    const char *driver = std::getenv("SDL_VIDEODRIVER");
-    const bool test_run = set("PSPRECOMP_INPUT_SCRIPT") || set("PSPRECOMP_INPUT_REPLAY") ||
-                          set("PSPRECOMP_SIMULATE_BUTTON") || (driver != nullptr && std::string(driver) == "offscreen");
-    std::string url = chosen != nullptr && *chosen != '\0' ? chosen : (test_run ? "off" : kArchivedSite);
+    std::string url = chosen != nullptr && *chosen != '\0' ? chosen : (is_test_run() ? "off" : kArchivedSite);
     if (url == "off" || url == "0") {
         std::cerr << "[utility] official site: not opened (test run or PSPRECOMP_OFFICIAL_SITE=off)\n";
-        return;
+        return true;
     }
 #ifdef _WIN32
     const bool opened = SDL_OpenURL(url.c_str()) == 0;
@@ -129,12 +199,14 @@ void open_official_site(psprecomp::GuestMemory &memory, std::uint32_t parameters
     if (opened) std::thread([child] { int status = 0; waitpid(child, &status, 0); }).detach();
 #endif
     std::cerr << "[utility] official site: " << url << (opened ? "" : " (could not open it)") << "\n";
+    return true;
 }
 
-// Registers the five calls of one dialog. `respond` fills in the answer on Update.
+// Registers the five calls of one dialog. `respond` fills in the answer on Update;
+// the dialog stays visible until it returns true.
 template <std::size_t N>
 void register_dialog(psprecomp::Runtime &rt, const char *name, Dialog &dialog, const std::uint32_t (&nids)[N],
-                     void (*respond)(psprecomp::GuestMemory &, std::uint32_t)) {
+                     bool (*respond)(psprecomp::GuestMemory &, std::uint32_t)) {
     static_assert(N == 4u);  // InitStart, GetStatus, Update, ShutdownStart
     rt.register_hle("sceUtility", nids[0],
         [name, &dialog](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) {
@@ -151,10 +223,8 @@ void register_dialog(psprecomp::Runtime &rt, const char *name, Dialog &dialog, c
         });
     rt.register_hle("sceUtility", nids[2],
         [&dialog, respond](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
-            if (dialog.status == Status::Visible) {
-                respond(rt.memory(), dialog.parameters);
+            if (dialog.status == Status::Visible && respond(rt.memory(), dialog.parameters))
                 dialog.status = Status::Quit;
-            }
             ctx.set_gpr(2, 0u);
         });
     rt.register_hle("sceUtility", nids[3],

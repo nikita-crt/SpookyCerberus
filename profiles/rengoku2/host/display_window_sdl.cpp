@@ -10,6 +10,7 @@
 #include "spongebob_mouse.hpp"
 #include "spongebob_render_config.hpp"
 #include "spongebob_menu.hpp"
+#include "rengoku_keyboard.hpp"
 #include "spongebob_texture_inspector.hpp"
 
 #include <SDL.h>
@@ -612,7 +613,7 @@ HostInputState display_window_input() {
     const bool minimized = g_window != nullptr &&
                            (SDL_GetWindowFlags(g_window) & SDL_WINDOW_MINIMIZED) != 0;
     // While the F1 menu is open the game gets no input and the mouse is free.
-    if (menu_open()) {
+    if (menu_open() || keyboard_active()) {
         if (SDL_GetRelativeMouseMode() == SDL_TRUE) SDL_SetRelativeMouseMode(SDL_FALSE);
         return publish();
     }
@@ -718,7 +719,7 @@ HostInputState display_window_input() {
 HostInputState display_window_input_player2() {
     std::lock_guard<std::mutex> guard(g_sdl_mutex);
     HostInputState input{};
-    if (menu_open() || photo_mode_active() || g_window == nullptr || !g_focused) return input;
+    if (menu_open() || keyboard_active() || photo_mode_active() || g_window == nullptr || !g_focused) return input;
     if (keyboard_is_player2()) return g_keyboard_player2;  // filled by display_window_input()
     SDL_GameController *const pad = pad_for_player(2);
     if (pad == nullptr) return input;

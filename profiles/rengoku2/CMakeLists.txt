@@ -36,6 +36,7 @@ set(SPONGEBOB_HOST_SOURCES
     host/rengoku_mpeg.cpp
     host/rengoku_utility.cpp
     host/rengoku_font.cpp
+    host/rengoku_keyboard.cpp
 )
 
 add_executable(Rengoku2Native ${SPONGEBOB_HOST_SOURCES})
