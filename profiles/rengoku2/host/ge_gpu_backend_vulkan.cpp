@@ -326,6 +326,19 @@ struct VulkanState {
     GpuImage split{};
     std::uint32_t split_view{};    // the view of the frame being finished: 0 none, 1 left, 2 right
     bool out_of_memory{};          // a framebuffer image could not be made, even after freeing old ones
+    // Smooth motion (frame interpolation): the last frame shown as the game drew
+    // it, and the newest one, held back for a VBlank while the frame halfway
+    // between the two is on screen.
+    struct FrameData {
+        std::vector<Batch> batches;
+        std::vector<UploadVertex> vertices;
+        std::vector<std::uint32_t> indices;
+        std::uint32_t display{};
+    };
+    FrameData previous_frame{}, pending_frame{};
+    bool has_previous_frame{}, has_pending_frame{};
+    std::uint64_t last_frame_vblank{};
+    std::uint64_t interpolated_frames{}, interpolated_batches{}, unmatched_batches{};
     bool split_fresh{};            // `split` holds nothing yet: clear it first
     std::uint32_t split_only{};    // 1 or 2: whole frames of that view only (online)
     GeGpuBackendReport report{};
@@ -4269,9 +4282,8 @@ void ge_gpu_backend_apply_live_settings() noexcept {
               << static_cast<std::uint32_t>(s.samples) << "x\n";
 }
 
-bool ge_gpu_backend_finish_color_frame(std::uint64_t vblank) noexcept {
-    VulkanState &s = state();
-    std::lock_guard<std::recursive_mutex> guard(s.mutex);
+// Draws this frame's batches (s.batches, s.vertices, s.indices) and submits them.
+bool render_frame(VulkanState &s, std::uint64_t vblank) noexcept {
     if (!s.enabled || s.batches.empty()) {
         s.vertices.clear();
         s.indices.clear();
@@ -4651,6 +4663,167 @@ bool ge_gpu_backend_finish_color_frame(std::uint64_t vblank) noexcept {
     s.current_target = nullptr;
     ++s.frame_epoch;
     return readback;
+}
+
+// --- Smooth motion: frames in between the game's own -------------------------
+//
+// Rengoku II draws a new frame every second VBlank (30 fps) and moves everything
+// by a fixed step per frame, so it cannot simply run faster. Instead, when frame
+// N arrives it is held back for one VBlank and the frame halfway between N-1 and
+// N is shown first; on the next VBlank (which used to show the same picture
+// again) N is shown. The cost is half a game frame of delay (~17 ms).
+//
+// Halfway: each batch of N is matched with the batch of N-1 drawn in the same
+// order with the same texture, target and vertex count. The 3D ones (hardware
+// transform) average their matrix and their vertices, which the GE skinning has
+// already posed, so animations move smoothly too. Screen-space 2D (the HUD,
+// menus) is shown as in N. A batch whose matrix jumped (a camera cut, something
+// teleported) or that has no match is shown as in N.
+
+namespace {
+
+// display: the screen being shown, which alternates between two places in VRAM
+// (double buffering): a draw to it matches a draw to the other one.
+std::uint64_t batch_match_key(const Batch &b, std::uint32_t display) {
+    std::uint64_t key = 1469598103934665603ull;
+    const auto mix = [&key](std::uint64_t v) { key = (key ^ v) * 1099511628211ull; };
+    mix(b.draw.texture_enabled ? b.draw.texture_address : 0u);
+    const std::uint32_t target = b.draw.framebuffer_address & 0x001FFFF0u;
+    mix(target == (display & 0x001FFFF0u) ? 0xFFFFFFFFu : target);
+    mix(b.vertex_count);
+    mix(b.index_count);
+    mix(b.hardware_transform ? 1u : 0u);
+    mix(b.draw.through ? 1u : 0u);
+    mix(b.transform.primitive);
+    return key;
+}
+
+float lerp(float a, float b, float t) { return a + (b - a) * t; }
+
+// How far apart two matrices are, relative to their size: a few percent from one
+// frame to the next; a cut is far more.
+float matrix_change(const std::array<float, 16> &a, const std::array<float, 16> &b) {
+    float change = 0.0f, size = 0.0f;
+    for (std::size_t i = 0u; i < 16u; ++i) {
+        change += std::abs(b[i] - a[i]);
+        size += std::abs(b[i]);
+    }
+    return size > 0.0f ? change / size : 0.0f;
+}
+
+}  // namespace
+
+// Fills s.batches / s.vertices / s.indices with the frame at t (0 = before, 1 = after).
+void build_in_between_frame(VulkanState &s, const VulkanState::FrameData &before,
+                            const VulkanState::FrameData &after, float t) {
+    s.batches.assign(after.batches.begin(), after.batches.end());
+    s.vertices.assign(after.vertices.begin(), after.vertices.end());  // assign keeps the reserved capacity
+    s.indices.assign(after.indices.begin(), after.indices.end());
+    std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> earlier;
+    earlier.reserve(before.batches.size());
+    for (std::uint32_t i = before.batches.size(); i-- > 0u;)  // reversed: back() is the first one
+        earlier[batch_match_key(before.batches[i], before.display)].push_back(i);
+    for (Batch &batch : s.batches) {
+        if (batch.draw.through || batch.draw.clear_mode) continue;  // 2D and clears: as drawn
+        const auto found = earlier.find(batch_match_key(batch, after.display));
+        if (found == earlier.end() || found->second.empty()) {
+            ++s.unmatched_batches;
+            continue;
+        }
+        const Batch &old = before.batches[found->second.back()];
+        found->second.pop_back();
+        if (old.first_vertex + old.vertex_count > before.vertices.size() ||
+            batch.first_vertex + batch.vertex_count > s.vertices.size())
+            continue;
+        if (batch.hardware_transform) {
+            if (matrix_change(old.transform.model_to_clip, batch.transform.model_to_clip) > 0.35f) continue;
+            for (std::size_t i = 0u; i < 16u; ++i)
+                batch.transform.model_to_clip[i] = lerp(old.transform.model_to_clip[i], batch.transform.model_to_clip[i], t);
+            for (std::size_t i = 0u; i < 4u; ++i)
+                batch.transform.model_to_view_z[i] = lerp(old.transform.model_to_view_z[i], batch.transform.model_to_view_z[i], t);
+        }
+        const UploadVertex *from = &before.vertices[old.first_vertex];
+        UploadVertex *to = &s.vertices[batch.first_vertex];
+        for (std::uint32_t i = 0u; i < batch.vertex_count; ++i) {
+            to[i].x = lerp(from[i].x, to[i].x, t);
+            to[i].y = lerp(from[i].y, to[i].y, t);
+            to[i].z = lerp(from[i].z, to[i].z, t);
+            to[i].w = lerp(from[i].w, to[i].w, t);
+        }
+        ++s.interpolated_batches;
+    }
+}
+
+namespace {
+
+VulkanState::FrameData take_frame(VulkanState &s) {
+    VulkanState::FrameData frame;
+    frame.batches.assign(s.batches.begin(), s.batches.end());
+    frame.vertices.assign(s.vertices.begin(), s.vertices.end());
+    frame.indices.assign(s.indices.begin(), s.indices.end());
+    frame.display = s.display_framebuffer;
+    return frame;
+}
+
+void put_frame(VulkanState &s, const VulkanState::FrameData &frame) {
+    s.batches.assign(frame.batches.begin(), frame.batches.end());
+    s.vertices.assign(frame.vertices.begin(), frame.vertices.end());
+    s.indices.assign(frame.indices.begin(), frame.indices.end());
+}
+
+bool interpolation_wanted(const VulkanState &s) {
+    static const int forced = [] {
+        const char *env = std::getenv("PSPRECOMP_INTERPOLATE");
+        return env == nullptr ? -1 : std::atoi(env) != 0 ? 1 : 0;
+    }();
+    const bool wanted = forced >= 0 ? forced == 1 : spongebob_render_configuration().rendering.frame_interpolation;
+    // Only straight to the window (the readback path shows each frame a frame
+    // late), and not in split screen.
+    return wanted && s.present.active && s.split_view == 0u;
+}
+
+}  // namespace
+
+bool ge_gpu_backend_finish_color_frame(std::uint64_t vblank) noexcept {
+    VulkanState &s = state();
+    std::lock_guard<std::recursive_mutex> guard(s.mutex);
+    if (!interpolation_wanted(s)) {
+        s.has_previous_frame = s.has_pending_frame = false;
+        return render_frame(s, vblank);
+    }
+    if (!s.batches.empty()) {
+        // A new game frame. In step at 30 fps (two VBlanks since the last one, or a
+        // little more when it ran slow): show the frame halfway now and this one
+        // at the next VBlank. Menus that already run at 60 are shown as they are.
+        VulkanState::FrameData now = take_frame(s);
+        const std::uint64_t since = vblank - s.last_frame_vblank;
+        const bool in_step = s.has_previous_frame && since >= 2u && since <= 4u;
+        s.last_frame_vblank = vblank;
+        s.has_pending_frame = false;
+        if (in_step) {
+            build_in_between_frame(s, s.previous_frame, now, 0.5f);
+            s.pending_frame = std::move(now);
+            s.has_pending_frame = true;
+            ++s.interpolated_frames;
+            static const bool log = std::getenv("PSPRECOMP_INTERPOLATE_LOG") != nullptr;
+            if (log && s.interpolated_frames % 120u == 1u)
+                std::cerr << "[smooth] " << s.interpolated_frames << " frames in between; batches matched "
+                          << s.interpolated_batches << ", not matched " << s.unmatched_batches << "\n";
+            return render_frame(s, vblank);
+        }
+        s.previous_frame = std::move(now);
+        s.has_previous_frame = true;
+        put_frame(s, s.previous_frame);
+        return render_frame(s, vblank);
+    }
+    if (s.has_pending_frame) {  // the VBlank after a frame halfway: the game's frame itself
+        s.has_pending_frame = false;
+        put_frame(s, s.pending_frame);
+        s.previous_frame = std::move(s.pending_frame);
+        s.has_previous_frame = true;
+        return render_frame(s, vblank);
+    }
+    return render_frame(s, vblank);
 }
 
 bool ge_gpu_backend_copy_game_frame_rgba(std::span<std::byte> destination) noexcept {

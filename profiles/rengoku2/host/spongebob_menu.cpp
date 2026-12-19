@@ -122,6 +122,8 @@ void apply_original_experience(SpongebobConfiguration &config) {
     post_process_save(config.post);
     config.rendering.draw_distance_scale = 1u;
     save_spongebob_setting("Rendering", "DrawDistance", "1");
+    config.rendering.frame_interpolation = false;
+    save_spongebob_setting("Rendering", "FrameInterpolation", "false");
 }
 
 void graphics_menu() {
@@ -159,6 +161,17 @@ void graphics_menu() {
                     std::array<const char *, 5>{"Off", "2x", "4x", "8x", "16x"}))
         save_spongebob_setting("Rendering", "AnisotropicFiltering",
                                std::to_string(rendering.anisotropic_filtering));
+
+    ImGui::SeparatorText("Motion");
+    if (ImGui::Checkbox("Smooth motion (60 fps)", &rendering.frame_interpolation))
+        save_spongebob_setting("Rendering", "FrameInterpolation", rendering.frame_interpolation ? "true" : "false");
+    ImGui::SameLine();
+    ImGui::TextDisabled("(live)");
+    if (ImGui::IsItemHovered() || ImGui::IsItemActive())
+        ImGui::SetTooltip("The game moves 30 times a second. This draws a picture halfway between\n"
+                          "each two, so the screen shows 60. The game itself does not change (it\n"
+                          "cannot run faster: everything would move at double speed). Costs about\n"
+                          "17 ms of delay and twice the GPU work. Only with the Vulkan window.");
 
     ImGui::SeparatorText("Draw distance");
     ImGui::SetNextItemWidth(200.0f);

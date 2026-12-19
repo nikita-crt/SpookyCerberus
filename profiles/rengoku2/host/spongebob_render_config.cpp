@@ -294,6 +294,11 @@ void apply_rendering_key(SpongebobConfiguration &config, const std::string &key,
             warning(config, line, "Rendering.DrawDistance must be between 1 and 64");
         return;
     }
+    if (key == "frameinterpolation" || key == "smoothmotion") {
+        if (!parse_bool(value, config.rendering.frame_interpolation))
+            warning(config, line, "Rendering.FrameInterpolation expects true/false");
+        return;
+    }
     if (key == "objectdistance") {
         if (!parse_u32(value, 0u, 64u, config.rendering.object_distance_scale))
             warning(config, line, "Rendering.ObjectDistance must be between 0 (same as DrawDistance) and 64");
