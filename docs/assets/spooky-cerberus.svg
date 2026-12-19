@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 200" role="img" aria-label="Spooky Cerberus: three small ghostly dog heads side by side under a crescent moon">
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="45%" r="60%">
+      <stop offset="0" stop-color="#3b2a6b"/>
+      <stop offset="1" stop-color="#120c24"/>
+    </radialGradient>
+  </defs>
+  <rect width="240" height="200" rx="28" fill="url(#glow)"/>
+  <path d="M188 30a22 22 0 1 0 14 38 18 18 0 1 1-14-38z" fill="#f5d77a"/>
+  <g fill="#e9e4f7" stroke="#1d1438" stroke-width="3" stroke-linejoin="round">
+    <!-- left head -->
+    <path d="M30 120 l8-36 14 18 16-2 14-16 6 36 q-2 30-29 34 q-27-4-29-34z"/>
+    <!-- right head -->
+    <path d="M128 120 l8-36 14 18 16-2 14-16 6 36 q-2 30-29 34 q-27-4-29-34z"/>
+    <!-- middle head, in front -->
+    <path d="M76 112 l9-42 16 21 18-2 16-19 7 42 q-2 36-33 40 q-31-4-33-40z"/>
+  </g>
+  <g fill="#ff7a1a">
+    <circle cx="48" cy="118" r="4"/><circle cx="68" cy="118" r="4"/>
+    <circle cx="146" cy="118" r="4"/><circle cx="166" cy="118" r="4"/>
+    <circle cx="97" cy="112" r="5"/><circle cx="121" cy="112" r="5"/>
+  </g>
+  <g fill="#1d1438">
+    <ellipse cx="58" cy="132" rx="5" ry="3.5"/><ellipse cx="156" cy="132" rx="5" ry="3.5"/><ellipse cx="109" cy="128" rx="6" ry="4"/>
+  </g>
+  <path d="M100 140 q9 7 18 0" fill="none" stroke="#1d1438" stroke-width="3" stroke-linecap="round"/>
+</svg>

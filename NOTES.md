@@ -1,3 +1,36 @@
+# Spooky Cerberus — bitácora
+
+Las entradas de LEGO Harry Potter van arriba; debajo sigue la bitácora heredada de Ocean Crab / Cyborg Kitty.
+
+## 2026-12-19 — primer día: de EBOOT cifrado a los menús
+
+- **EBOOT**: cifrado (~PSP); PPSSPP 1.20.4 lo descifra con `[General] DumpFileTypes = 3` (la clave vieja
+  `DumpDecryptedEboot` ya no sirve) y backend Vulkan bajo `gamescope --backend headless` (OpenGL falla sin pantalla).
+- **PRX sin nombres de sección**: la tabla de nombres viene en ceros, así que no había `.sceModuleInfo` ni stubs de
+  imports. Regla de la PSP: el `paddr` del primer segmento es el offset del module info en el archivo
+  (`src/elf32.cpp`). Con eso salen los 185 imports.
+- **Kernel nuevo** (`legohp_kernel.inc`): LwMutex (se guardan count/owner/attr/waiting/uid en el área del juego y se
+  reenvía a los mutex del kernel), ReferThreadStatus, TerminateThread, WaitThreadEndCB, IoLseekAsync, utilidad de
+  capturas (responde "no disponible").
+- **Pantalla negra, parte 1 — listas GE**: cada cuadro empieza con `FBP, FBW, PSM, region, SIGNAL 0x020064, END`.
+  Un SIGNAL seguido de END **no** termina la lista: con comportamiento 1–3 llama a la función de señal que el juego
+  registró con `sceGeSetCallback` (0x08927D60) y sigue; 0x10/0x11/0x12 son salto/llamada/retorno. Además el juego
+  escribe la lista mientras el GE la recorre: hay que parar en la *stall address* y seguir con
+  `sceGeListUpdateStallAddr`.
+- **Pantalla negra, parte 2 — doble buffer**: el juego dibuja el cuadro siguiente y llama a `sceDisplaySetFrameBuf`
+  **después** del VBlank, así que en el cuadro que se cierra nunca se dibuja el buffer que está en pantalla y el
+  backend Vulkan no mostraba nada (`touched_display`). Ahora muestra el buffer en pantalla si alguna vez se dibujó.
+- La "transparencia" de las pantallas (`0x089D63E8`) es visibilidad: 255 = visible (no es un fundido a negro).
+- **"No Memory Stick"**: el juego pregunta con GETSIZE (modo 22) en bucle. Lee `sizeInfo` (param+0x5FC; en el
+  juego, base+0x8C4): `neededKB`/`overwriteKB` distintos de 0 significan **que no cabe**. Con 0 el juego guarda.
+- **Película de intro** (`y1_mainintro.fmv`): no está colgado; el propio juego la decodifica y la dibuja con el GE
+  (~16 000 comandos por cuadro) en un solo buffer, sin `SetFrameBuf`, así que el contador de cuadros (capturas y
+  guiones de botones) se paraba. Se cuenta también un cuadro cuando se dibujó en el buffer en pantalla (sin probar
+  todavía).
+- **Pendiente**: el usuario ve que después de New Game se congela en la pantalla de carga.
+
+---
+
 # PSPRecomp — SpongeBob Notes
 
 ## Estado actual (2026-09-28)

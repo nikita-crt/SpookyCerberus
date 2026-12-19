@@ -1,6 +1,21 @@
 # Changelog
 
-From 0.80.2 down, the entries are Ocean Crab's, the project Cyborg Kitty is forked from.
+Spooky Cerberus is forked from Cyborg Kitty: from 0.3.0 (Cyborg Kitty) down, the entries are Cyborg Kitty's, and from
+0.80.2 down, Ocean Crab's.
+
+## Unreleased (Spooky Cerberus)
+
+LEGO Harry Potter: Years 1-4 (PSP, `ULUS-10500`) boots to its menus.
+
+- The decrypted EBOOT is a PRX with blank section names: its module info is found from the first segment.
+- Kernel calls the earlier games never made: lightweight mutexes, thread status, terminating a thread, waiting for a
+  thread with callbacks, asynchronous seeks.
+- SAS audio: raw PCM voices, grain and output mode.
+- Graphics: GE signals (SIGNAL + END pairs, the game's signal and finish callbacks), stall addresses, a list queue
+  that waits at the stall.
+- The shown buffer is drawn even when the game flips after the VBlank.
+- Memory stick: the free space check (GETSIZE) says the save fits.
+- Saves, photos, mods and shaders go to `spookycerberus` folders, apart from Cyborg Kitty's.
 
 ## 0.3.0 (Cyborg Kitty)
 
