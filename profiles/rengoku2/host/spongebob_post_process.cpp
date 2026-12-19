@@ -223,6 +223,9 @@ bool post_process_editor(PostProcessConfiguration &post, bool save) {
         if (save) save_spongebob_setting("PostProcess", "FXAA", post.fxaa ? "true" : "false");
     }
     for (const Field &field : kFields) {
+        // Rengoku II is all corridors: light rays come through open sky, so they
+        // would never show. Hidden here (still read from the .ini).
+        if (field.value == &PostProcessConfiguration::light_rays) continue;
         int value = post.*field.value;
         ImGui::SetNextItemWidth(200.0f);
         if (ImGui::SliderInt(field.label, &value, field.minimum, field.maximum, "%d%%")) {

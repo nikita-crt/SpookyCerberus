@@ -4389,6 +4389,12 @@ bool render_ge_primitive(psprecomp::GuestMemory &memory,
             gpu_draw.fog_color = data24(commands[0xCFu]) & 0x00FFFFFFu;
             gpu_draw.fog_end = decode_float24(data24(commands[0xCDu]));
             gpu_draw.fog_slope = decode_float24(data24(commands[0xCEu]));
+            if (static const bool fog_log = std::getenv("PSPRECOMP_FOG_LOG") != nullptr; fog_log && gpu_draw.fog_enabled) {
+                static std::uint32_t seen = 0u;
+                if (seen++ % 5000u == 0u)  // fog runs from end - 1/slope (none) to end (full)
+                    std::cerr << "[fog] end " << gpu_draw.fog_end << " slope " << gpu_draw.fog_slope << " -> from "
+                              << gpu_draw.fog_end - 1.0f / gpu_draw.fog_slope << " to " << gpu_draw.fog_end << "\n";
+            }
             const std::uint32_t gpu_clear = data24(commands[0xD3u]);
             gpu_draw.clear_mode = (gpu_clear & 1u) != 0u;
             gpu_draw.clear_color = (gpu_clear & 0x100u) != 0u;

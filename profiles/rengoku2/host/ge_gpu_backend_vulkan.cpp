@@ -266,7 +266,8 @@ struct DepthConstants {
     float zscale, zcenter;
     float radius, occlusion, rays, sky;
     float sun[2];
-    float sun_facing, pad;
+    float sun_facing, scale;
+    float bias, pad[3];
 };
 
 struct ApplyConstants {
@@ -2657,7 +2658,9 @@ layout(push_constant) uniform Depth {
     float sky;              // farther than this is open water: the light comes through
     vec2 sun;               // where the light comes from, in uv
     float sun_facing;       // 0..1: how much the light is ahead of the camera
-    float pad;
+    float scale;            // world units per Ocean Crab unit (kDepthWorldScale)
+    float bias;             // how far (per unit of distance) a sample must stand out to occlude
+    float pad0, pad1, pad2;
 } pc;
 
 float distance_at(vec2 uv) {
@@ -2699,11 +2702,11 @@ void main() {
             vec3 v = position_at(uv, sd) - p;
             float vv = dot(v, v);
             float range = 1.0 - smoothstep(pc.radius * pc.radius, 4.0 * pc.radius * pc.radius, vv);
-            sum += max(dot(v, n) - 0.002 * dist, 0.0) / (vv + 0.0005 * pc.radius) * range;
+            sum += max(dot(v, n) - pc.bias * dist, 0.0) / (vv + 0.0005 * pc.radius) * range;
         }
         float shade = sum * pc.radius * 2.0 / float(N);
         ao = clamp(1.0 - pc.occlusion * 1.4 * shade, 0.15, 1.0);
-        ao = mix(ao, 1.0, smoothstep(30.0, 70.0, dist));  // the fog hides it anyway
+        ao = mix(ao, 1.0, smoothstep(30.0 * pc.scale, 70.0 * pc.scale, dist));  // the fog hides it anyway
     }
     float rays = 0.0;
     if (pc.rays > 0.0 && pc.sun_facing > 0.0) {
@@ -2987,12 +2990,30 @@ void apply_depth_effects(VulkanState &s, Target &target, std::uint32_t slot, con
     depth.p14 = camera.p14;
     depth.zscale = camera.zscale;
     depth.zcenter = camera.zcenter;
-    depth.radius = 0.9f;
+    // The effects were tuned on SpongeBob's world; Rengoku II's units are about
+    // 1000 times smaller (its fog starts at 64000, SpongeBob's is full at 72).
+    // PSPRECOMP_DEPTH_FX_SCALE=<n> tries another (tuning).
+    static const float kDepthWorldScale = [] {
+        const char *env = std::getenv("PSPRECOMP_DEPTH_FX_SCALE");
+        const float value = env != nullptr ? std::strtof(env, nullptr) : 0.0f;
+        return value > 0.0f ? value : 1000.0f;
+    }();
+    depth.scale = kDepthWorldScale;
+    // A coarse depth (near 100, far over a million) makes flat floors look bumpy:
+    // ask more of a sample before it shades (PSPRECOMP_DEPTH_FX_BIAS tunes it).
+    static const float kBias = [] {
+        const char *env = std::getenv("PSPRECOMP_DEPTH_FX_BIAS");
+        const float value = env != nullptr ? std::strtof(env, nullptr) : 0.0f;
+        return value > 0.0f ? value : 0.02f;
+    }();
+    depth.bias = kBias;
+    depth.radius = 0.9f * kDepthWorldScale;
     depth.occlusion = static_cast<float>(settings.ambient_occlusion) / 100.0f;
     depth.rays = static_cast<float>(settings.light_rays) / 100.0f;
     // Open water: beyond the PSP's own fog (full at ~72), whatever the draw distance.
     const float far_plane = camera.p14 / (1.0f + camera.p10);
-    depth.sky = std::isfinite(far_plane) && far_plane > 0.0f ? std::min(far_plane * 0.97f, 160.0f) : 160.0f;
+    depth.sky = std::isfinite(far_plane) && far_plane > 0.0f ? std::min(far_plane * 0.97f, 160.0f * kDepthWorldScale)
+                                                                : 160.0f * kDepthWorldScale;
     // The light comes from above (the surface), a little to one side.
     const float light[3] = {0.25f, 1.0f, 0.15f};
     float v[3];
