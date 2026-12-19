@@ -1182,6 +1182,11 @@ void Runtime::invoke_import_cached(std::uint32_t slot, std::string_view library,
     if (!stopped_ && g_post_import_hook != nullptr) g_post_import_hook(*this, ctx);
 }
 
+bool Runtime::has_hle(std::string_view library, std::uint32_t nid) const {
+    const auto library_it = hle_.find(library);
+    return library_it != hle_.end() && library_it->second.find(nid) != library_it->second.end();
+}
+
 void Runtime::invoke_import(std::string_view library, std::uint32_t nid, AllegrexContext &ctx) {
     // PSPRECOMP_HLE_HISTOGRAM distinguishes a genuine synchronous workload from
     // a kernel-wait livelock: real translated work barely calls into the HLE,

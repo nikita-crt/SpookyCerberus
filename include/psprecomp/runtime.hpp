@@ -82,6 +82,8 @@ public:
 
     void register_function(std::uint32_t address, RecompiledFunction function, std::string name);
     void register_hle(std::string library, std::uint32_t nid, HleFunction function);
+    // Whether an HLE function is registered for that import (bring-up of a new game).
+    [[nodiscard]] bool has_hle(std::string_view library, std::uint32_t nid) const;
     [[nodiscard]] bool has_function(std::uint32_t address) const;
     [[nodiscard]] std::size_t function_count() const noexcept;
 
