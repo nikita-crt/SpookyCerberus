@@ -30,6 +30,8 @@
 #include <vector>
 
 namespace spongebob {
+std::uint64_t presented_frame_count() noexcept;  // spongebob_profile.cpp
+
 namespace {
 
 SDL_Window *g_window{};
@@ -282,14 +284,37 @@ void compose_and_present();
 // PSPRECOMP_WINDOW_SHOT=<file.bmp>: save the composed window (game + menu)
 // once, at the 600th presented window frame (PSPRECOMP_WINDOW_SHOT_AT=<n>
 // changes it). Lets headless runs check the F1 menu.
+// PSPRECOMP_WINDOW_SHOT_AT=<n>,<n>,... (two or more) counts game frames instead,
+// like PSPRECOMP_DUMP_FRAME_AT, and saves <file>_<n>.bmp for each: one run can
+// check several effects switched on with PSPRECOMP_SETTING_AT.
 const char *window_shot_now() {
-    static int presented = 0;
-    static const int shot_at = [] {
-        const char *at = std::getenv("PSPRECOMP_WINDOW_SHOT_AT");
-        return at != nullptr ? std::atoi(at) : 600;
-    }();
     const char *shot = std::getenv("PSPRECOMP_WINDOW_SHOT");
-    return shot != nullptr && ++presented == shot_at ? shot : nullptr;
+    if (shot == nullptr) return nullptr;
+    static int presented = 0;
+    static std::vector<std::uint64_t> frames = [] {
+        std::vector<std::uint64_t> list;
+        const char *at = std::getenv("PSPRECOMP_WINDOW_SHOT_AT");
+        for (const char *p = at; p != nullptr && *p != '\0';) {
+            char *end = nullptr;
+            list.push_back(std::strtoull(p, &end, 10));
+            if (end == p) break;
+            p = *end == ',' ? end + 1 : end;
+        }
+        return list;
+    }();
+    if (frames.size() < 2u) {
+        const int shot_at = frames.empty() ? 600 : static_cast<int>(frames[0]);
+        return ++presented == shot_at ? shot : nullptr;
+    }
+    static std::size_t next = 0u;
+    static std::string name;
+    const std::uint64_t now = presented_frame_count();
+    if (next >= frames.size() || now < frames[next]) return nullptr;
+    while (next < frames.size() && now >= frames[next]) ++next;
+    std::string base = shot;
+    const std::size_t dot = base.rfind('.');
+    name = base.substr(0, dot) + "_" + std::to_string(frames[next - 1u]) + (dot == std::string::npos ? "" : base.substr(dot));
+    return name.c_str();
 }
 
 void present_vulkan() {
