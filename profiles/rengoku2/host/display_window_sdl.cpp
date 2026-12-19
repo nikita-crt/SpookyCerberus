@@ -302,6 +302,26 @@ const char *window_shot_now() {
         }
         return list;
     }();
+    // PSPRECOMP_WINDOW_SHOT_RANGE=<first>-<last>: every picture shown while the game
+    // is on those frames, also the ones smooth motion puts in between
+    // (<file>_<frame>_<n>.bmp).
+    static const std::pair<std::uint64_t, std::uint64_t> range = [] {
+        const char *text = std::getenv("PSPRECOMP_WINDOW_SHOT_RANGE");
+        if (text == nullptr) return std::pair<std::uint64_t, std::uint64_t>{1, 0};
+        char *end = nullptr;
+        const std::uint64_t first = std::strtoull(text, &end, 10);
+        return std::pair<std::uint64_t, std::uint64_t>{first, *end == '-' ? std::strtoull(end + 1, nullptr, 10) : first};
+    }();
+    if (range.first <= range.second) {
+        static std::string name;
+        const std::uint64_t now = presented_frame_count();
+        if (now < range.first || now > range.second) return nullptr;
+        std::string base = shot;
+        const std::size_t dot = base.rfind('.');
+        name = base.substr(0, dot) + "_" + std::to_string(now) + "_" + std::to_string(++presented) +
+               (dot == std::string::npos ? "" : base.substr(dot));
+        return name.c_str();
+    }
     if (frames.size() < 2u) {
         const int shot_at = frames.empty() ? 600 : static_cast<int>(frames[0]);
         return ++presented == shot_at ? shot : nullptr;
