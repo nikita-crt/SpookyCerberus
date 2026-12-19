@@ -326,8 +326,18 @@ std::optional<PspModuleInfo> Elf32Image::find_module_info(const GuestMemory &mem
     const auto section_it = std::find_if(sections_.begin(), sections_.end(), [](const ElfSection &section) {
         return section.name == ".rodata.sceModuleInfo" || section.name == ".sceModuleInfo";
     });
-    if (section_it == sections_.end() || section_it->size < sizeof(ModuleInfo32)) return std::nullopt;
-    const std::uint32_t addr = section_runtime_address(*section_it, load_base);
+    std::uint32_t addr = 0u;
+    if (section_it != sections_.end() && section_it->size >= sizeof(ModuleInfo32)) {
+        addr = section_runtime_address(*section_it, load_base);
+    } else if (is_psp_prx() && !segments_.empty() && segments_[0].paddr != 0u) {
+        // No section names (dumps often blank the string table): the PSP's own rule is that the
+        // first segment's physical address is the module info's file offset, so its address is
+        // that minus the segment's file offset.
+        const ElfSegment &first = segments_[0];
+        addr = load_base + first.vaddr + ((first.paddr & 0x7FFFFFFFu) - first.offset);
+    } else {
+        return std::nullopt;
+    }
     if (!memory.contains(addr, sizeof(ModuleInfo32))) return std::nullopt;
 
     char name[28]{};
