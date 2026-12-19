@@ -75,7 +75,12 @@ funcionaran (nivel en ~2400) ya no sirven.
 - Kernel propio en `host/rengoku_kernel.inc` (semáforos, event flags, sleep/wakeup, lecturas async, interrupción
   VBlank: el juego cuenta cuadros en su handler `0x088838F8`).
 - `host/rengoku_atrac.cpp` (música), `host/rengoku_mpeg.cpp` (videos PSMF, FFmpeg), `host/rengoku_utility.cpp`
-  (OSK con `PSPRECOMP_PLAYER_NAME`; red/compartir/navegador se cierran como cancelados).
+  (red/compartir se cierran como cancelados). **Teclado del nombre** (`host/rengoku_keyboard.*`, ImGui sobre el juego):
+  teclado de la PC, control (cruz/cuadrado/triángulo/Select/Start/círculo) o clic; hasta 8 letras (outTextLimit = caracteres,
+  búfer de 17). El diálogo sigue visible hasta que el jugador termina (`answer_keyboard` en `rengoku_utility.cpp`).
+  `PSPRECOMP_PLAYER_NAME` o una corrida de prueba contestan al instante; `PSPRECOMP_KEYBOARD=1|0` lo fuerza;
+  `PSPRECOMP_KEYBOARD_TYPE=<texto>` escribe solo (pruebas, con `PSPRECOMP_WINDOW_SHOT`). Una grabación guarda cada nombre en
+  `<grabación>.keyboard` (`<updates><tab><nombre>`) y la reproducción espera los mismos updates: queda idéntica.
 - Renderer: sprites girados (`accumulate_gpu_rectangle`) y texturas dentro de un target (`find_texture_target`:
   el brillo copia la pantalla en columnas de 32 px que **se repiten**: sin repetirlas salían robots fantasma).
   **Stencil del PSP** (vive en el alfa del framebuffer): el patrón de hexágonos (`0x040DBE00`) se pinta sobre toda la
@@ -94,8 +99,8 @@ funcionaran (nivel en ~2400) ya no sirven.
   direcciones de SpongeBob. Modo foto sí (cámara libre), sin congelar el mundo. Datos en `~/.local/share/cyborgkitty`.
 - Guardar funciona (terminal → Load Data → Continue Game); `ms0:` de getstat/open va a la tarjeta, como el diálogo.
 - **Grabaciones** (`PSPRECOMP_INPUT_RECORD/REPLAY`): el nombre del jugador cambia la partida; reproducir con el mismo
-  `PSPRECOMP_PLAYER_NAME` (si no, se desincroniza tras la pantalla del nombre). `~/rengoku_run2.bin` (con
-  `PSPRECOMP_PLAYER_NAME=TUNOMBRE` y tarjeta vacía) llega al piso 2, el jefe, guarda 3 veces, Gallery y Official Site.
+  `PSPRECOMP_PLAYER_NAME` (si no, se desincroniza tras la pantalla del nombre); las nuevas traen su `.keyboard`. `~/rengoku_run2.bin` (con
+  `PSPRECOMP_PLAYER_NAME=TUNOMBR`, se grabó cuando el nombre se cortaba a 7 letras, y tarjeta vacía) llega al piso 2, el jefe, guarda 3 veces, Gallery y Official Site.
 - Título (con partida): Continue Game / Purgatorium Mode / Gallery / Official Site (START en el título abre el menú).
   **Official Site** abre el sitio archivado (`web.archive.org/.../rengoku.jp/psp/top/`, el de `/en/top` nunca se
   archivó) con xdg-open (SDL_OpenURL decía que sí sin abrir nada); `PSPRECOMP_OFFICIAL_SITE=<url>|off`, apagado en

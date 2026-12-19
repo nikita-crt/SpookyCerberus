@@ -54,7 +54,8 @@ Ocean Crab itself is untouched. Everything specific to Rengoku II lives here, in
 | Game archives (`DATA000–005.BIN`) | ✅ |
 | Movies (`sceMpeg`: H.264 + ATRAC3plus in PSMF, decoded with FFmpeg) | ✅ |
 | Music (`sceAtrac3plus`, FFmpeg) | ✅ |
-| On-screen keyboard for the player's name (`PSPRECOMP_PLAYER_NAME`); other system dialogs close as cancelled | ✅ |
+| On-screen keyboard for the player's name: type it on the keyboard, pick letters with a controller or click them with the mouse/trackpad (up to 8 letters) | ✅ |
+| Purgatorium Mode opens (the PSP's font library is drawn with Roboto); playing it with someone is next | 🚧 |
 | Konami/Hudson logos → title screen → name → first level, menus | ✅ |
 | Screen-copy glow effect (textures read from inside the screen) | ✅ |
 | Fonts (`sceLibFont`), saving, the rest of the game, DLC | 🔜 |
