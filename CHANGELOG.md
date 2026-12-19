@@ -2,12 +2,13 @@
 
 From 0.80.2 down, the entries are Ocean Crab's, the project Cyborg Kitty is forked from.
 
-## Unreleased (Cyborg Kitty)
+## 0.1.8 (Cyborg Kitty)
 
 ### Added
 - **Smooth motion (60 fps)** (F1 › Settings › Graphics › Motion): the game moves 30 times a second and cannot run faster
   (everything would move at double speed), so the renderer draws a picture halfway between each two and the screen shows
   60. Animations are smooth too; the HUD and menus stay as drawn. About 17 ms of delay; off by default.
+  First version: brief, small visual glitches can show now and then.
 
 ### Fixed
 - **Coloured noise** in the corridors when the graphics card ran out of memory (high resolution with MSAA on a small card,
