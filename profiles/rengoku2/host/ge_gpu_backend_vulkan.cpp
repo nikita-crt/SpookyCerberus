@@ -4773,6 +4773,7 @@ void build_in_between_frame(VulkanState &s, const VulkanState::FrameData &before
     // 128-256; past that it was a twin. For CPU-transformed vertices, a fifth of
     // the screen.
     constexpr float kMaxMoveWorld = 256.0f, kMaxMoveScreen = 0.4f;
+    constexpr float kSameOrderWorld = 64.0f, kSameOrderScreen = 0.05f;
     std::vector<bool> matched(s.batches.size(), false);
     for (Batch &batch : s.batches) {
         if (batch.draw.through || batch.draw.clear_mode) continue;  // 2D and clears: as drawn
@@ -4803,8 +4804,22 @@ void build_in_between_frame(VulkanState &s, const VulkanState::FrameData &before
             ++s.unmatched_batches;
             continue;
         }
-        for (const std::uint32_t candidate : found->second)  // the old rule: the first free one
+        // The one drawn in the same order wins when it is close: the pieces of one
+        // model (a character is ~300 small strips, many alike and a few units
+        // apart) keep their order, and the nearest one there could be the strip
+        // next to it, stretching the texture between the two.
+        for (const std::uint32_t candidate : found->second)
             if (!taken[candidate]) {
+                if (candidate != best && here.valid && earlier_point[candidate].valid) {
+                    const float dx = earlier_point[candidate].x - here.x, dy = earlier_point[candidate].y - here.y,
+                                dz = earlier_point[candidate].z - here.z;
+                    const float in_order = dx * dx + dy * dy + dz * dz;
+                    const float close = batch.hardware_transform ? kSameOrderWorld : kSameOrderScreen;
+                    if (in_order <= close * close) {
+                        best = candidate;
+                        best_distance = in_order;
+                    }
+                }
                 if (candidate != best) ++s.reordered_batches;
                 break;
             }
