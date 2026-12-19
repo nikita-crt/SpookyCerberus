@@ -3,10 +3,9 @@ name: Windows
 # Builds the launcher for Windows. On a version tag it is also attached to that
 # release. Nothing from the game is here: players compile their own copy.
 
+# Only by hand for now: the packaging still builds Cyborg Kitty's launcher, which is being
+# adapted to LEGO Harry Potter. Put the push triggers back when it is ready.
 on:
-  push:
-    branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:

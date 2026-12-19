@@ -32,11 +32,11 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Configure
-        # No game files in CI: the rengoku2 profile builds without the
+        # No game files in CI: the legohp profile builds without the
         # generated AOT corpus (SPONGEBOB_NO_GENERATED).
         run: |
           if [ "${{ matrix.compiler }}" = clang ]; then export CXX=clang++; else export CXX=g++; fi
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPSPRECOMP_PROFILE=rengoku2
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPSPRECOMP_PROFILE=legohp
 
       - name: Build
         run: cmake --build build -j"$(nproc)"
