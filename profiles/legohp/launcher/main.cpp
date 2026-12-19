@@ -1853,23 +1853,52 @@ void Window::levels_tab() {
 void Window::view_canvas(const Model &model, ModelView &view, const std::vector<Model::Vertex> *posed) {
     const ImVec2 area = ImGui::GetContentRegionAvail();
     const int width = std::max(16, static_cast<int>(area.x)), height = std::max(16, static_cast<int>(area.y));
+    // The overlay's buttons sit on top of the picture: let them take the clicks.
+    ImGui::SetNextItemAllowOverlap();
     ImGui::InvisibleButton("canvas", {static_cast<float>(width), static_cast<float>(height)},
                            ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
     const ImVec2 corner = ImGui::GetItemRectMin();
+    const bool hovered = ImGui::IsItemHovered(), active = ImGui::IsItemActive();
     ImGuiIO &io = ImGui::GetIO();
-    if (ImGui::IsItemActive() && (io.MouseDelta.x != 0.f || io.MouseDelta.y != 0.f)) {
-        if (ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
-            view.pan[0] -= io.MouseDelta.x / static_cast<float>(height) * 2.f / view.zoom;
-            view.pan[1] += io.MouseDelta.y / static_cast<float>(height) * 2.f / view.zoom;
-        } else {
-            view.yaw += io.MouseDelta.x * 0.01f;
-            view.pitch = std::clamp(view.pitch + io.MouseDelta.y * 0.01f, -1.55f, 1.55f);
-        }
+    // The three moves, in screen pixels (zoom: in steps, + is closer).
+    const auto turn = [&](float dx, float dy) {
+        view.yaw += dx * 0.01f;
+        view.pitch = std::clamp(view.pitch + dy * 0.01f, -1.55f, 1.55f);
         model_dirty_ = true;
+    };
+    const auto move = [&](float dx, float dy) {
+        view.pan[0] -= dx / static_cast<float>(height) * 2.f / view.zoom;
+        view.pan[1] += dy / static_cast<float>(height) * 2.f / view.zoom;
+        model_dirty_ = true;
+    };
+    const auto zoom = [&](float steps) {
+        view.zoom = std::clamp(view.zoom * std::pow(1.15f, steps), 0.1f, 40.f);
+        model_dirty_ = true;
+    };
+    // Dragging. With a mouse: left turns, right moves. On a laptop's trackpad a right
+    // drag is awkward, so Shift+drag also moves and Ctrl+drag zooms.
+    if (active && (io.MouseDelta.x != 0.f || io.MouseDelta.y != 0.f)) {
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Right) || io.KeyShift) move(io.MouseDelta.x, io.MouseDelta.y);
+        else if (io.KeyCtrl) zoom(-io.MouseDelta.y * 0.05f);
+        else turn(io.MouseDelta.x, io.MouseDelta.y);
     }
-    if (ImGui::IsItemHovered() && io.MouseWheel != 0.f) {
-        view.zoom = std::clamp(view.zoom * std::pow(1.15f, io.MouseWheel), 0.1f, 40.f);
-        model_dirty_ = true;
+    // Scrolling. A mouse wheel moves in whole clicks, straight up and down: it zooms.
+    // A trackpad's two fingers scroll in small steps and sideways too: they turn
+    // (Shift: move, Ctrl: zoom), like in Blender or a map.
+    if (hovered && (io.MouseWheel != 0.f || io.MouseWheelH != 0.f)) {
+        const bool trackpad = io.MouseWheelH != 0.f || std::fabs(io.MouseWheel - std::round(io.MouseWheel)) > 0.01f;
+        if (io.KeyCtrl || (!trackpad && !io.KeyShift)) zoom(io.MouseWheel);
+        else if (io.KeyShift) move(io.MouseWheelH * 25.f, io.MouseWheel * 25.f);
+        else turn(io.MouseWheelH * 25.f, io.MouseWheel * 25.f);
+    }
+    // The keyboard, while the pointer is over the picture: arrows turn, + and - zoom.
+    if (hovered) {
+        if (ImGui::IsKeyDown(ImGuiKey_LeftArrow)) turn(-4.f, 0.f);
+        if (ImGui::IsKeyDown(ImGuiKey_RightArrow)) turn(4.f, 0.f);
+        if (ImGui::IsKeyDown(ImGuiKey_UpArrow)) turn(0.f, -4.f);
+        if (ImGui::IsKeyDown(ImGuiKey_DownArrow)) turn(0.f, 4.f);
+        if (ImGui::IsKeyDown(ImGuiKey_Equal) || ImGui::IsKeyDown(ImGuiKey_KeypadAdd)) zoom(0.15f);
+        if (ImGui::IsKeyDown(ImGuiKey_Minus) || ImGui::IsKeyDown(ImGuiKey_KeypadSubtract)) zoom(-0.15f);
     }
     if (model_texture_ == nullptr || model_texture_size_[0] != width || model_texture_size_[1] != height) {
         if (model_texture_ != nullptr) SDL_DestroyTexture(model_texture_);
@@ -1885,6 +1914,34 @@ void Window::view_canvas(const Model &model, ModelView &view, const std::vector<
     if (model_texture_ != nullptr)
         ImGui::GetWindowDrawList()->AddImage(reinterpret_cast<ImTextureID>(model_texture_), corner,
                                              {corner.x + width, corner.y + height});
+    // A row of buttons along the bottom, for a trackpad (or no mouse at all): hold one to keep going.
+    const ImVec2 after = ImGui::GetCursorScreenPos();
+    const float pad = 6.f * scale_, button = ImGui::GetFrameHeight();
+    ImGui::SetCursorScreenPos({corner.x + pad, corner.y + height - pad - button});
+    ImGui::PushItemFlag(ImGuiItemFlags_ButtonRepeat, true);
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.1f, 0.1f, 0.12f, 0.55f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {3.f * scale_, 0.f});
+    const auto pressed = [&](const char *label, const char *tip) {
+        const bool click = ImGui::Button(label, {button, button});
+        ImGui::SetItemTooltip("%s", tip);
+        ImGui::SameLine();
+        return click;
+    };
+    if (pressed("<##turn left", "Turn left")) turn(-12.f, 0.f);
+    if (pressed(">##turn right", "Turn right")) turn(12.f, 0.f);
+    if (pressed("^##turn up", "Turn up")) turn(0.f, -12.f);
+    if (pressed("v##turn down", "Turn down")) turn(0.f, 12.f);
+    if (pressed("+##zoom in", "Closer")) zoom(0.6f);
+    if (pressed("-##zoom out", "Further")) zoom(-0.6f);
+    ImGui::PopItemFlag();
+    ImGui::Button("?##view help", {button, button});
+    ImGui::SetItemTooltip("Mouse: drag to turn, right-drag to move, wheel to zoom.\n"
+                          "Trackpad: drag or scroll with two fingers to turn,\n"
+                          "Shift + drag or scroll to move, Ctrl + drag or scroll to zoom.\n"
+                          "Keyboard, with the pointer here: arrows turn, + and - zoom.");
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+    ImGui::SetCursorScreenPos(after);
 }
 
 void Window::export_model(const Model &model, const std::string &name, unsigned hidden) {
