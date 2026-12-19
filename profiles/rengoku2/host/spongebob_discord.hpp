@@ -3,16 +3,16 @@
 #include <cstdint>
 #include <string>
 
-// Discord Rich Presence: "Playing Ocean Crab — Meeting Sandy Cheeks! · Online co-op (2 of 2)".
+// Discord Rich Presence: "Playing Cyborg Kitty — Floor 3: Wrath · Health 1800 / 2000" (rengoku_discord.cpp).
 //
 // Talks to the Discord app on this computer over its local IPC (a Unix socket, or a named pipe on
 // Windows): no SDK, nothing leaves the computer from here. A thread of its own does the talking, so
 // the game never waits on Discord. It only reads the game (the level the session is on) and never
 // writes to it, so online co-op's lockstep is untouched.
 //
-// [Discord] RichPresence = true|false (F1 › Ocean Crab), PSPRECOMP_DISCORD=0|1 (off by default in
+// [Discord] RichPresence = true|false (F1 › Cyborg Kitty), PSPRECOMP_DISCORD=0|1 (off by default in
 // headless runs: PSPRECOMP_INPUT_*, SIMULATE_BUTTON), PSPRECOMP_DISCORD_IPC=<socket path> (tests),
-// PSPRECOMP_DISCORD_LOG (print what is sent). CMake OCEANCRAB_DISCORD_APP_ID (off: none).
+// PSPRECOMP_DISCORD_LOG (print what is sent). CMake CYBORGKITTY_DISCORD_APP_ID (empty/off: none).
 
 namespace psprecomp { class Runtime; }
 

@@ -5,6 +5,8 @@
 #include "rengoku_utility.hpp"
 #include "rengoku_font.hpp"
 #include "rengoku_floor.hpp"
+#include "rengoku_game.hpp"
+#include "rengoku_controls.hpp"
 #include "spongebob_sas.hpp"
 #include "spongebob_camera_stick.hpp"
 #include "spongebob_audio_output.hpp"
@@ -980,6 +982,19 @@ void register_other_stubs(psprecomp::Runtime &rt) {
                 std::fflush(record);  // 1-2 reads per frame; nothing lost on Ctrl+C or a crash
             }
             ++read_index;
+        }
+        // Western buttons and modern controls (rengoku_controls.hpp), after the recording.
+        {
+            const std::uint32_t before_buttons = buttons;
+            const std::uint8_t before_x = analog_x, before_y = analog_y;
+            controls_adjust_pad(game_view().walking, buttons, analog_x, analog_y, camera_x, camera_y);
+            if (buttons != before_buttons || analog_x != before_x || analog_y != before_y)
+                for (std::uint32_t i = 0u; i < count; ++i) {
+                    const std::uint32_t sample = destination + i * kSampleSize;
+                    rt.memory().store32(sample + 4u, buttons);
+                    rt.memory().store8(sample + 8u, analog_x);
+                    rt.memory().store8(sample + 9u, analog_y);
+                }
         }
         last_pad_buttons = buttons;
         last_pad_lx = analog_x;
@@ -2796,6 +2811,8 @@ void register_display_hle(psprecomp::Runtime &rt) {
         pace_virtual_time_to_wall_clock(next_vblank);
         spongebob_profile_tick(rt);
         floor_tick(rt, frame_present_count);  // Rengoku II: floor select / PSPRECOMP_FLOOR_LOG
+        rengoku_game_tick(rt, frame_present_count);  // Rengoku II: player, run (Discord, achievements...)
+        controls_tick(rt);                           // Rengoku II: the right stick turns (modern controls)
         suspend_for_wakeup(rt, ctx, next_vblank);
     };
 

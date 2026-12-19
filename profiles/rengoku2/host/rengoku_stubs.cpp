@@ -23,16 +23,9 @@
 
 namespace spongebob {
 
-// Achievements, speedrun timer, difficulty.
-bool achievements_banner_visible() { return false; }
-void achievements_menu() {}
-void achievements_overlay() {}
-void speedrun_menu() {}
-void speedrun_overlay() {}
-bool speedrun_overlay_visible() { return false; }
+// Difficulty (achievements and the speedrun timer are rengoku_achievements/speedrun.cpp).
 void difficulty_menu() {}
 bool apply_difficulty_key(DifficultyConfiguration &, const std::string &, const std::string &) { return false; }
-bool apply_speedrun_key(SpeedrunConfiguration &, const std::string &, const std::string &) { return false; }
 
 // cheats() and take_local_cheats() live in spongebob_menu.cpp.
 
@@ -58,11 +51,6 @@ const PuppetStatus &puppet_status() {
     static const PuppetStatus status{};
     return status;
 }
-
-// Discord Rich Presence: not set up for Rengoku.
-void discord_set_enabled(bool) {}
-std::string discord_status() { return "Not available for Rengoku II yet"; }
-void discord_shutdown() {}
 
 // SpongeBob's levels, cut levels and music.
 bool incoming_prototype_terrain() noexcept { return false; }

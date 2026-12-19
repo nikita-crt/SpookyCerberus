@@ -2,6 +2,8 @@
 // for how the game moves between towers, floors and rooms.
 #include "rengoku_floor.hpp"
 
+#include "rengoku_game.hpp"
+
 #include "psprecomp/common.hpp"
 
 #include <algorithm>
@@ -132,6 +134,7 @@ std::string tower_name(std::uint32_t tower) {
 }
 
 void floor_request(std::uint32_t tower, std::uint32_t floor) {
+    game_mark_practice();  // no achievements or speedrun credit for jumping around
     g_request_floor = floor;
     g_request_tower = tower;
 }

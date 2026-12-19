@@ -453,6 +453,11 @@ void apply_controls_key(SpongebobConfiguration &config, const std::string &key,
                     "Controls.PedCameraUpLimitDegrees must be between 10 and 85");
         return;
     }
+    if (key == "westernbuttons") {
+        if (!parse_bool(value, config.controls.western_buttons))
+            warning(config, line, "Controls.WesternButtons expects true/false");
+        return;
+    }
     if (key == "moderncontrolscheme") {
         if (!parse_bool(value, config.controls.modern_control_scheme))
             warning(config, line, "Controls.ModernControlScheme expects true/false");

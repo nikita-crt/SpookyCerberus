@@ -171,7 +171,8 @@ struct ControlsConfiguration {
     std::uint32_t camera_smoothing{50u};
     bool invert_camera_y{false};
     std::uint32_t ped_camera_up_limit_degrees{45u};
-    bool modern_control_scheme{false};
+    bool modern_control_scheme{false};  // Rengoku II: left stick strafes, right stick turns (rengoku_controls.hpp)
+    bool western_buttons{false};        // Rengoku II: Cross accepts, Circle goes back
     // [Controls] Player1Device / Player2Device (F1 > Settings > Controls > Devices):
     // kDeviceAuto, kDeviceKeyboard, or a controller (1-4, in the order they were plugged in).
     static constexpr int kDeviceAuto = -1;

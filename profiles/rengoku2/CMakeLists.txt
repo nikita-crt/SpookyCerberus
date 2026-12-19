@@ -38,6 +38,11 @@ set(SPONGEBOB_HOST_SOURCES
     host/rengoku_font.cpp
     host/rengoku_keyboard.cpp
     host/rengoku_floor.cpp
+    host/rengoku_game.cpp
+    host/rengoku_controls.cpp
+    host/rengoku_discord.cpp
+    host/rengoku_achievements.cpp
+    host/rengoku_speedrun.cpp
 )
 
 add_executable(Rengoku2Native ${SPONGEBOB_HOST_SOURCES})
@@ -199,14 +204,15 @@ if(oceancrab_room_server STREQUAL "")
 elseif(oceancrab_room_server STREQUAL "off")
     set(oceancrab_room_server "")
 endif()
-# Discord Rich Presence (host/spongebob_discord.cpp): the Discord application. "off" = none.
-set(OCEANCRAB_DISCORD_APP_ID "1581459958707261492" CACHE STRING "Discord application id for Rich Presence (off: none)")
-set(oceancrab_discord_app_id "${OCEANCRAB_DISCORD_APP_ID}")
-if(oceancrab_discord_app_id STREQUAL "off")
-    set(oceancrab_discord_app_id "")
+# Discord Rich Presence (host/rengoku_discord.cpp): Cyborg Kitty's Discord application (its name is
+# what Discord shows as the game; its art assets need one called "logo"). Empty or "off" = none.
+set(CYBORGKITTY_DISCORD_APP_ID "" CACHE STRING "Discord application id for Rich Presence (empty/off: none)")
+set(cyborgkitty_discord_app_id "${CYBORGKITTY_DISCORD_APP_ID}")
+if(cyborgkitty_discord_app_id STREQUAL "off")
+    set(cyborgkitty_discord_app_id "")
 endif()
-set_source_files_properties(host/spongebob_menu.cpp host/spongebob_coop.cpp host/spongebob_rooms.cpp host/spongebob_discord.cpp host/spongebob_adhoc.cpp PROPERTIES
-    COMPILE_DEFINITIONS "CYBORGKITTY_VERSION=\"${CYBORGKITTY_VERSION}\";OCEANCRAB_VERSION=\"${OCEANCRAB_VERSION}\";OCEANCRAB_ROOM_SERVER=\"${oceancrab_room_server}\";OCEANCRAB_DISCORD_APP_ID=\"${oceancrab_discord_app_id}\"")
+set_source_files_properties(host/spongebob_menu.cpp host/spongebob_coop.cpp host/spongebob_rooms.cpp host/rengoku_discord.cpp host/spongebob_adhoc.cpp PROPERTIES
+    COMPILE_DEFINITIONS "CYBORGKITTY_VERSION=\"${CYBORGKITTY_VERSION}\";OCEANCRAB_VERSION=\"${OCEANCRAB_VERSION}\";OCEANCRAB_ROOM_SERVER=\"${oceancrab_room_server}\";CYBORGKITTY_DISCORD_APP_ID=\"${cyborgkitty_discord_app_id}\"")
 
 # RENGOKU_LAUNCHER: the distributable build (packaging/appimage). Nothing from
 # the game is linked: the launcher (launcher/, CyborgKitty) compiles it on the

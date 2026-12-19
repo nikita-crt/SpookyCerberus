@@ -322,6 +322,23 @@ void controls_menu() {
     const auto save_bool = [](const char *key, bool value) {
         save_spongebob_setting("Controls", key, value ? "true" : "false");
     };
+    ImGui::SeparatorText("Buttons and movement");
+    if (ImGui::Checkbox("Western buttons (Cross accepts, Circle goes back)", &controls.western_buttons))
+        save_bool("WesternButtons", controls.western_buttons);
+    ImGui::SetItemTooltip("Rengoku II accepts with Circle, as in Japan. The game's prompts still show its own buttons.");
+    if (ImGui::Checkbox("Modern controls (left stick moves, right stick turns)", &controls.modern_control_scheme))
+        save_bool("ModernControlScheme", controls.modern_control_scheme);
+    ImGui::SetItemTooltip("While walking: the left stick (W A S D) moves forward, back and sideways without\n"
+                          "turning, and the right stick turns the robot; the camera follows. The D-pad\n"
+                          "(arrow keys) keeps the original controls.");
+    ImGui::BeginDisabled(!controls.modern_control_scheme);
+    int turn_speed = static_cast<int>(controls.camera_stick_speed);
+    ImGui::SetNextItemWidth(200.0f);
+    if (ImGui::SliderInt("Turn speed", &turn_speed, 10, 100, "%d%%")) controls.camera_stick_speed = static_cast<std::uint32_t>(turn_speed);
+    if (ImGui::IsItemDeactivatedAfterEdit())
+        save_spongebob_setting("Controls", "CameraStickSpeed", std::to_string(controls.camera_stick_speed));
+    ImGui::SetItemTooltip("100%% = one full turn a second with the stick all the way.");
+    ImGui::EndDisabled();
     devices_section(controls);
     gamepad_menu();
     ImGui::SeparatorText("Keyboard");
@@ -402,9 +419,10 @@ void floor_select() {
         ImGui::SameLine();
         ImGui::TextDisabled("On its way: it goes as soon as you are walking around.");
     }
-    ImGui::TextDisabled("The game loads the floor its own way: some floors start with a scene (press circle).\n"
-                        "Your progress (bosses beaten, doors, items) stays as it is. H.E.A.V.E.N. has its own\n"
-                        "rules about gear: keep a save from before going there.");
+    ImGui::TextDisabled("The game loads the floor its own way: some floors start with a scene (press circle,\n"
+                        "or cross with Western buttons). Your progress (bosses beaten, doors, items) stays\n"
+                        "as it is. H.E.A.V.E.N. has its own rules about gear: keep a save from before going there.\n"
+                        "Achievements and the speedrun timer stop counting for the rest of this session.");
 }
 
 void game_menu() {
@@ -452,6 +470,8 @@ void game_menu() {
     toggle("Unlimited (no frame pacing)", g.unlimited);
     toggle("Turbo while ` is held (the key left of 1)", cheats().turbo_enabled);
     ImGui::TextDisabled("Speeds other than 100%% are for testing: audio may crackle.");
+    speedrun_menu();
+    achievements_menu();
 }
 
 // F1 > Game > Restart and Cyborg Kitty > Restart game: asks first (unsaved progress is lost).
@@ -495,6 +515,15 @@ void draw_menu_bar() {
         if (const char *update = std::getenv("OCEANCRAB_UPDATE_AVAILABLE"); update != nullptr && *update != '\0')
             ImGui::TextColored(ImVec4(1.f, 0.85f, 0.4f, 1.f), "Cyborg Kitty %s is available: quit, and update it from the launcher.",
                                update);
+        ImGui::Separator();
+        bool discord = discord_enabled();
+        if (ImGui::Checkbox("Show on Discord", &discord)) {
+            spongebob_render_configuration_mutable().discord.rich_presence = discord;
+            save_spongebob_setting("Discord", "RichPresence", discord ? "true" : "false");
+            discord_set_enabled(discord);
+        }
+        ImGui::SetItemTooltip("Discord shows the floor you are on and your health, through the Discord app on this computer.");
+        ImGui::TextDisabled("  %s", discord_status().c_str());
         ImGui::Separator();
         if (ImGui::MenuItem("Close menu", "F1")) g_open = false;
         restart_button(true);
@@ -711,7 +740,9 @@ void menu_draw_vulkan(void *command_buffer) {
 }
 
 bool menu_build() {
-    if (!g_ready || (!g_open && !g_show_textures && !photo_mode_active() && !keyboard_active())) return false;
+    if (!g_ready || (!g_open && !g_show_textures && !photo_mode_active() && !keyboard_active() &&
+                     !speedrun_overlay_visible() && !achievements_banner_visible()))
+        return false;
     if (g_vulkan)
         ImGui_ImplVulkan_NewFrame();
     else
@@ -722,6 +753,8 @@ bool menu_build() {
     if (g_open) restart_question();
     if (g_show_textures) texinspect::window(&g_show_textures);
     photo_overlay();
+    speedrun_overlay();
+    achievements_overlay();
     keyboard_draw();
     if (g_open && !g_debug_panel.empty()) {
         ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Once);
