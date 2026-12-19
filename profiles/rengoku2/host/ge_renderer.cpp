@@ -932,6 +932,8 @@ GeGpuHardwareTransform build_gpu_hardware_transform(
     const auto view = affine_4x3_to_mat4(transform.view);
     const auto model_to_view = multiply_mat4(view, world);
     hw.model_to_clip = multiply_mat4(transform.projection, model_to_view);
+    hw.model_to_world = world;
+    hw.world_to_clip = multiply_mat4(transform.projection, view);
     hw.model_to_view_z = {model_to_view[2], model_to_view[6],
                           model_to_view[10], model_to_view[14]};
     hw.viewport_scale_x = decode_float24(data24(commands[0x42u]));

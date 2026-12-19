@@ -100,6 +100,10 @@ struct GeGpuDrawDescriptor {
 struct GeGpuHardwareTransform {
     std::array<float, 16> model_to_clip{};
     std::array<float, 4> model_to_view_z{};
+    // Smooth motion: draws are matched by where they are in the world, and those
+    // with no match still move with the camera.
+    std::array<float, 16> model_to_world{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    std::array<float, 16> world_to_clip{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     float viewport_scale_x{};
     float viewport_scale_y{};
     float viewport_scale_z{};

@@ -339,6 +339,8 @@ struct VulkanState {
     bool has_previous_frame{}, has_pending_frame{};
     std::uint64_t last_frame_vblank{};
     std::uint64_t interpolated_frames{}, interpolated_batches{}, unmatched_batches{};
+    std::uint64_t reordered_batches{};  // matched with a twin other than the one drawn in the same order
+    std::uint64_t camera_followed_batches{};  // no match: moved with the camera only
     bool split_fresh{};            // `split` holds nothing yet: clear it first
     std::uint32_t split_only{};    // 1 or 2: whole frames of that view only (online)
     GeGpuBackendReport report{};
@@ -4711,6 +4713,39 @@ float matrix_change(const std::array<float, 16> &a, const std::array<float, 16> 
     return size > 0.0f ? change / size : 0.0f;
 }
 
+struct Place {
+    float x{}, y{}, z{};
+    bool valid{};
+};
+
+// Where a draw is. In the world for 3D (the middle of its vertices through its
+// world matrix; animated models come with their vertices already in the world):
+// a thing standing still is in exactly the same place whatever the camera does,
+// so a row of identical crystals is matched one to one even while the camera
+// turns. On screen as a fallback for vertices the CPU already transformed.
+Place batch_place(const Batch &b, const std::vector<UploadVertex> &vertices) {
+    if (b.vertex_count == 0u || b.first_vertex + b.vertex_count > vertices.size()) return {};
+    const std::uint32_t step = std::max<std::uint32_t>(1u, b.vertex_count / 32u);
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    std::uint32_t used = 0u;
+    for (std::uint32_t i = 0u; i < b.vertex_count; i += step) {
+        const UploadVertex &v = vertices[b.first_vertex + i];
+        if (b.hardware_transform) {
+            x += v.x, y += v.y, z += v.z;
+        } else {
+            if (v.w <= 1e-6f) continue;
+            x += v.x / v.w, y += v.y / v.w;
+        }
+        ++used;
+    }
+    if (used == 0u) return {};
+    x /= static_cast<float>(used), y /= static_cast<float>(used), z /= static_cast<float>(used);
+    if (!b.hardware_transform) return {x, y, 0.0f, true};
+    const auto &m = b.transform.model_to_world;  // column-major
+    return {m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13],
+            m[2] * x + m[6] * y + m[10] * z + m[14], true};
+}
+
 }  // namespace
 
 // Fills s.batches / s.vertices / s.indices with the frame at t (0 = before, 1 = after).
@@ -4719,19 +4754,67 @@ void build_in_between_frame(VulkanState &s, const VulkanState::FrameData &before
     s.batches.assign(after.batches.begin(), after.batches.end());
     s.vertices.assign(after.vertices.begin(), after.vertices.end());  // assign keeps the reserved capacity
     s.indices.assign(after.indices.begin(), after.indices.end());
+    // Draws that look alike (same mesh and texture: a row of identical crates or
+    // lamps) are told apart by where they are: each is matched with the nearest
+    // one of the frame before, not the one drawn in the same order. The game does
+    // not always draw them in the same order, and a draw matched with its twin
+    // showed a ghost copy halfway between the two for one picture.
     std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> earlier;
     earlier.reserve(before.batches.size());
-    for (std::uint32_t i = before.batches.size(); i-- > 0u;)  // reversed: back() is the first one
+    std::vector<Place> earlier_point(before.batches.size());
+    std::vector<bool> taken(before.batches.size(), false);
+    for (std::uint32_t i = 0u; i < before.batches.size(); ++i) {
         earlier[batch_match_key(before.batches[i], before.display)].push_back(i);
+        earlier_point[i] = batch_place(before.batches[i], before.vertices);
+    }
+    // Farther than this in one game frame it is another object, or it was moved
+    // at once: moved with the camera only (below). In the first level 99.9 % of
+    // the matched draws move less than 64 world units a frame and almost none
+    // 128-256; past that it was a twin. For CPU-transformed vertices, a fifth of
+    // the screen.
+    constexpr float kMaxMoveWorld = 256.0f, kMaxMoveScreen = 0.4f;
+    std::vector<bool> matched(s.batches.size(), false);
     for (Batch &batch : s.batches) {
         if (batch.draw.through || batch.draw.clear_mode) continue;  // 2D and clears: as drawn
         const auto found = earlier.find(batch_match_key(batch, after.display));
-        if (found == earlier.end() || found->second.empty()) {
+        if (found == earlier.end()) {
             ++s.unmatched_batches;
             continue;
         }
-        const Batch &old = before.batches[found->second.back()];
-        found->second.pop_back();
+        const Place here = batch_place(batch, s.vertices);
+        std::uint32_t best = 0xFFFFFFFFu;
+        float best_distance = 0.0f;
+        for (const std::uint32_t candidate : found->second) {
+            if (taken[candidate]) continue;
+            if (!here.valid || !earlier_point[candidate].valid) {  // nowhere to compare: first free one
+                if (best == 0xFFFFFFFFu) best = candidate;
+                if (!here.valid) break;
+                continue;
+            }
+            const float dx = earlier_point[candidate].x - here.x, dy = earlier_point[candidate].y - here.y,
+                        dz = earlier_point[candidate].z - here.z;
+            const float distance = dx * dx + dy * dy + dz * dz;
+            if (best == 0xFFFFFFFFu || !earlier_point[best].valid || distance < best_distance) {
+                best = candidate;
+                best_distance = distance;
+            }
+        }
+        if (best == 0xFFFFFFFFu) {
+            ++s.unmatched_batches;
+            continue;
+        }
+        for (const std::uint32_t candidate : found->second)  // the old rule: the first free one
+            if (!taken[candidate]) {
+                if (candidate != best) ++s.reordered_batches;
+                break;
+            }
+        taken[best] = true;
+        const float max_move = batch.hardware_transform ? kMaxMoveWorld : kMaxMoveScreen;
+        if (here.valid && earlier_point[best].valid && best_distance > max_move * max_move) {
+            ++s.unmatched_batches;
+            continue;
+        }
+        const Batch &old = before.batches[best];
         if (old.first_vertex + old.vertex_count > before.vertices.size() ||
             batch.first_vertex + batch.vertex_count > s.vertices.size())
             continue;
@@ -4751,6 +4834,55 @@ void build_in_between_frame(VulkanState &s, const VulkanState::FrameData &before
             to[i].w = lerp(from[i].w, to[i].w, t);
         }
         ++s.interpolated_batches;
+        matched[&batch - s.batches.data()] = true;
+    }
+
+    // What found no match (it appeared this frame, or its look changes every
+    // frame, like a reflection drawn over a crystal) still moves with the
+    // camera: drawn where it is now, seen from the camera halfway. Left where the
+    // new frame has it, it came apart from the things around it.
+    const auto main_camera = [](const VulkanState::FrameData &frame, const std::vector<Batch> &batches) {
+        std::unordered_map<std::uint64_t, std::pair<std::uint32_t, const std::array<float, 16> *>> count;
+        for (const Batch &b : batches) {
+            if (!b.hardware_transform || b.draw.through || b.draw.clear_mode) continue;
+            std::uint64_t key = 1469598103934665603ull;
+            for (const float f : b.transform.world_to_clip) {
+                std::uint32_t bits;
+                std::memcpy(&bits, &f, sizeof bits);
+                key = (key ^ bits) * 1099511628211ull;
+            }
+            auto &entry = count[key];
+            ++entry.first;
+            entry.second = &b.transform.world_to_clip;
+        }
+        (void)frame;
+        const std::array<float, 16> *best = nullptr;
+        std::uint32_t most = 0u;
+        for (const auto &[key, entry] : count)
+            if (entry.first > most) most = entry.first, best = entry.second;
+        return best;
+    };
+    const std::array<float, 16> *camera_before = main_camera(before, before.batches);
+    const std::array<float, 16> *camera_after = main_camera(after, s.batches);
+    if (camera_before == nullptr || camera_after == nullptr ||
+        matrix_change(*camera_before, *camera_after) > 0.35f)  // a cut: nothing to follow
+        return;
+    std::array<float, 16> camera_halfway{};
+    for (std::size_t i = 0u; i < 16u; ++i) camera_halfway[i] = lerp((*camera_before)[i], (*camera_after)[i], t);
+    for (std::size_t n = 0u; n < s.batches.size(); ++n) {
+        Batch &batch = s.batches[n];
+        if (matched[n] || !batch.hardware_transform || batch.draw.through || batch.draw.clear_mode) continue;
+        if (batch.transform.world_to_clip != *camera_after) continue;  // drawn with another camera
+        const auto &w = batch.transform.model_to_world;
+        std::array<float, 16> clip{};
+        for (std::size_t column = 0u; column < 4u; ++column)  // column-major camera_halfway * w
+            for (std::size_t row = 0u; row < 4u; ++row) {
+                float sum = 0.0f;
+                for (std::size_t k = 0u; k < 4u; ++k) sum += camera_halfway[k * 4u + row] * w[column * 4u + k];
+                clip[column * 4u + row] = sum;
+            }
+        batch.transform.model_to_clip = clip;
+        ++s.camera_followed_batches;
     }
 }
 
@@ -4808,7 +4940,9 @@ bool ge_gpu_backend_finish_color_frame(std::uint64_t vblank) noexcept {
             static const bool log = std::getenv("PSPRECOMP_INTERPOLATE_LOG") != nullptr;
             if (log && s.interpolated_frames % 120u == 1u)
                 std::cerr << "[smooth] " << s.interpolated_frames << " frames in between; batches matched "
-                          << s.interpolated_batches << ", not matched " << s.unmatched_batches << "\n";
+                          << s.interpolated_batches << ", not matched " << s.unmatched_batches
+                          << ", told apart by place " << s.reordered_batches
+                          << ", moved with the camera " << s.camera_followed_batches << "\n";
             return render_frame(s, vblank);
         }
         s.previous_frame = std::move(now);
