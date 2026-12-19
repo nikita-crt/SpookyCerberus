@@ -7,6 +7,14 @@ From 0.80.2 down, the entries are Ocean Crab's, the project Cyborg Kitty is fork
 ### Added
 - **Floor select** (F1 › Game): go to any floor of the story tower (each floor and its boss room, Primordium, Beatrice's
   meadow) or of H.E.A.V.E.N.-A/B/C. The game loads it its own way, as its terminal does; your progress stays as it is.
+- **Discord Rich Presence** (F1 › Cyborg Kitty › Show on Discord): the floor you are on and your robot's health.
+- **Achievements** (F1 › Game): 18 of Cyborg Kitty's own, from Primordium to floor 99 of H.E.A.V.E.N. They pause for the
+  session once the floor select is used.
+- **Speedrun timer** (F1 › Game › Speedrun): real time and walking time, a split per floor, ends in Beatrice's meadow;
+  can drive LiveSplit (LiveSplit Server).
+- **Western buttons** (F1 › Settings › Controls): Cross accepts and Circle goes back.
+- **Modern controls** (F1 › Settings › Controls): while walking, the left stick moves forward, back and sideways
+  without turning, and the right stick turns the robot. The D-pad keeps the original controls.
 
 ## 0.2.0 (Cyborg Kitty)
 

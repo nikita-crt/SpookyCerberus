@@ -158,4 +158,20 @@ funcionaran (nivel en ~2400) ya no sirven.
   de Beatrice (final), 18 = destino de la puerta tipo 11 (sin confirmar qué es). Torres 2–4 = H.E.A.V.E.N.-A/B/C, 33 pisos
   (índice i = piso i+1; jefe cada 11). `PSPRECOMP_FLOOR_LOG` imprime cada cambio; `PSPRECOMP_FLOOR_AT=<cuadro>:<torre>.<piso>,...`
   lo prueba en headless (probados 1.2, 1.3, 1.5, 1.15, 1.17, 1.18, 1.0 y 2.0 desde una partida nueva).
+- **El robot y la partida** (`host/rengoku_game.*`, `game_view()`): el jugador es un `GRAM` dentro del estado
+  (`[0x0892F2B8] + 0x2C0` = `0x08AB4300`): `+0x40` posición, `+0x4F8/+0x4FC` salud/máxima, `+0x584` puntero a su control
+  (`0x08AAF848`, formato del juego), `+0xAB8` 1 = local / 2 = remoto, orientación u16 en `+0xB64/B66/B6A/B6C/B6E` (`+0xB62` es
+  la copia suavizada que se dibuja). `PSPRECOMP_PLAYER_LOG`, `PSPRECOMP_RAM_DUMP=<cuadros>[:<carpeta>]`,
+  `PSPRECOMP_POKE16=<cuadro>:<dir>=<valor>` para investigar. Co-op: `docs/COOP_STUDY.md` (solo estudio).
+- **Controles** (`host/rengoku_controls.*`, F1 › Settings › Controls): `[Controls] WesternButtons` cambia círculo y cruz;
+  `ModernControlScheme`, solo caminando: el stick izquierdo en x se vuelve strafe (R + izquierda/derecha del juego) y el
+  derecho gira escribiendo la orientación (`CameraStickSpeed` % de vuelta por segundo). Se aplica en `write_pad` después
+  de grabar: las grabaciones guardan el control crudo (reproducir con los mismos ajustes).
+- **Discord, logros, temporizador** (`host/rengoku_discord.cpp`, `rengoku_achievements.cpp`, `rengoku_speedrun.cpp`, desde
+  `rengoku_game_tick`): Discord muestra piso y salud; necesita una aplicación propia (CMake `CYBORGKITTY_DISCORD_APP_ID`,
+  vacío = apagado; probar con `PSPRECOMP_DISCORD_IPC` y un Discord falso). 18 logros en `<datos>/achievements.txt`
+  (`PSPRECOMP_ACHIEVEMENTS[_LOG]`): jefe vencido = llegar al piso impar siguiente. Temporizador: empieza al caminar,
+  split por piso, termina en el prado de Beatrice; LiveSplit Server. Usar el selector de pisos marca la sesión como práctica
+  (`game_mark_practice`): ni logros ni crédito de speedrun. Probado con `rengoku_run2.bin`: Awakening, Pride falls,
+  splits y presencia con la salud.
 - Falta: probar el multijugador a mano (y en línea con código de sala), el resto del juego; OSK interactivo.
