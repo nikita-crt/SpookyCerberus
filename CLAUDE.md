@@ -115,7 +115,8 @@ funcionaran (nivel en ~2400) ya no sirven.
   fuerza; `ge_gpu_backend_finish_color_frame` en `ge_gpu_backend_vulkan.cpp`): la lógica sigue a 30; al llegar el cuadro N se
   guarda y en ese VBlank se dibuja el de en medio entre N-1 y N (cada batch se empareja con el de N-1 de igual textura +
   destino + nº de vértices **más cercano en el mundo** (centro de sus vértices × `model_to_world`; el orden de dibujo cambia
-  y emparejar gemelos por orden hacía objetos duplicados); a más de 256 unidades es otro objeto. Lo que no se empareja (un
+  y emparejar gemelos por orden hacía objetos duplicados), salvo que el del mismo orden esté a ≤ 64 unidades (las ~300
+  tiras del personaje conservan su orden y "la más cercana" podía ser la tira vecina); a más de 256 es otro objeto. Lo que no se empareja (un
   brillo cuyas UV cambian cada cuadro) se mueve solo con la cámara (`world_to_clip` a medias × su mundo). El destino
   "pantalla mostrada" cuenta igual en los dos búferes del doble búfer), promediando la
   matriz y los vértices (ya posados por el skinning: las animaciones también salen suaves); en el VBlank siguiente, N. 2D
