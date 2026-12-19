@@ -2,6 +2,25 @@
 
 From 0.80.2 down, the entries are Ocean Crab's, the project Cyborg Kitty is forked from.
 
+## 0.1.7 (Cyborg Kitty)
+
+### Added
+- **A keyboard for your name**: when the game asks for it, type it on the computer's keyboard, pick the letters with a
+  controller (✕ types, □ deletes, △ is a space, SELECT switches case, START is done) or click them with the mouse or
+  trackpad. Names can have **8 letters** (they were cut to 7).
+- **Official Site** on the title opens the game's archived website (the Wayback Machine's copy of rengoku.jp) in your
+  browser, instead of crashing.
+- **Purgatorium Mode** opens: the PSP's font library (not on the disc) is drawn with Roboto, and the mode searches for
+  players like a PSP on its own. Playing it with someone else comes next.
+- **View distance** is back in F1 › Graphics (1–64×).
+- The **F1 menu** fits Rengoku II (options from Ocean Crab that only made sense for SpongeBob are gone).
+
+### Fixed
+- **Saving works**: terminals save to the right slot, and Load Data finds and loads it.
+- **Cutscenes play to the end with their picture** (they froze after a couple of seconds, or stayed black).
+- Photos, mods, shaders and the Memory Stick live in Cyborg Kitty's own folder.
+- Memory the game gives back is reused (the Official Site ran out of memory).
+
 ## 0.1.6 (Cyborg Kitty)
 
 ### Fixed
