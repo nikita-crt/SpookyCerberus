@@ -2,6 +2,13 @@
 
 From 0.80.2 down, the entries are Ocean Crab's, the project Cyborg Kitty is forked from.
 
+## Unreleased (Cyborg Kitty)
+
+### Fixed
+- **Smooth motion** no longer shows objects doubling for an instant (crystals, fences, lamps): each thing is matched
+  with itself by where it is in the world, not by the order the game draws it, and what cannot be matched moves with
+  the camera instead of staying behind.
+
 ## 0.1.8 (Cyborg Kitty)
 
 ### Added
