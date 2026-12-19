@@ -107,6 +107,18 @@ funcionaran (nivel en ~2400) ya no sirven.
   corridas de prueba. Antes inicia la pila de internet (`sceNetInet`/Resolver/Apctl/Ssl/Http, stubs en `rengoku_utility.cpp`)
   y borra su heap principal (FPL de 20 MiB) para darle 12 al navegador: el arena de usuario ahora **devuelve memoria**
   (`allocate_user_range`/`free_user_range`, FPL y particiones; sin espacio = `NO_MEMORY`).
+- **60 fps**: el juego termina cada cuadro en `0x08883F6C` esperando VBlanks hasta que `GetVcount` avanza el byte
+  `0x08AB15E8` (2 en los niveles = 30 fps). Ponerlo en 1 da 60 fps, **pero la lógica avanza un paso fijo por cuadro**
+  (verificado: el cuadro N es idéntico a 30 y a 60), así que va al doble de velocidad (igual que el parche de PPSSPP).
+  Solo `PSPRECOMP_FRAME_RATE=60[@cuadro]` lo activa (experimentos); `[Timing] FrameRate` se ignora. 60 reales =
+  cuadros intermedios (interpolación), pendiente.
+- **Efectos gráficos** (F1 › Graphics, solo ventana Vulkan): todos probados en el nivel 1. El mundo de Rengoku mide ~1000×
+  el de SpongeBob (near 100, niebla de 64 000 a 768 000; `PSPRECOMP_FOG_LOG`), así que la oclusión ambiental escala por
+  `kDepthWorldScale` = 1000 y pide un margen de 0.02 (la profundidad gruesa hacía "rugosos" los pisos planos);
+  `PSPRECOMP_DEPTH_FX_SCALE` / `_BIAS` para afinar. **Light rays** se ocultó del menú: entra por cielo abierto y Rengoku es
+  todo pasillos. Probar efectos: `gamescope --backend headless -- env -u WAYLAND_DISPLAY SDL_VIDEODRIVER=x11 ...` con
+  `PSPRECOMP_SETTING_AT` y `PSPRECOMP_WINDOW_SHOT_AT=<n>,<n>,...` (dos o más = cuadros del juego, un `<archivo>_<n>.bmp`
+  cada uno). **No correr más de 2 copias con gamescope a la vez**: con 3–5 salen imágenes corruptas y gamescope se cuelga.
 - **Purgatorium Mode = multijugador ad hoc** (grupo `REN592US`). `sceLibFont` en `rengoku_font.cpp` (Roboto con
   stb_truetype; `PSPRECOMP_FONT_LOG`). Ad hoc: `sceNetAdhocctlConnect`, GetState/GetParameter/GetNameByAddr; el cuadro de
   mensaje pasa solo de Init a Visible. **Falta para jugar con alguien: PTP (TCP ad hoc) y GameMode** (hoy "not available").
