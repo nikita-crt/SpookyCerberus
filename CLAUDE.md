@@ -148,4 +148,14 @@ funcionaran (nivel en ~2400) ya no sirven.
   `PSPRECOMP_SEAT2_INPUT_SCRIPT` `<menú>,3600-3605=0x20,5000-5010=0x2000,5600-5610=0x2000,6800-6810=0x2000` (Join party),
   con `<menú>` = `1000-1010=0x8,1150-1155=0x8,1500-1510=0x2000,2600-2610=0x4000,2900-2905=0x40,3100-3110=0x2000`; la
   batalla empieza hacia el cuadro 8500. `PSPRECOMP_LOG_FILE` (y `PSPRECOMP_SEAT2_LOG_FILE`) separa el registro de cada copia.
+- **Selector de pisos** (F1 › Game › Floor select, `host/rengoku_floor.*`): el "dónde estoy" del juego es
+  `[0x0892F2B8] + 0x40` (`+0x04` escena, `+0x08` escena pedida, `+0x0C` torre, `+0x10` piso, `+0x14` sala,
+  `+0x1C/+0x20/+0x24` adónde va el próximo fundido). Escenas: 2 caminando, 9 fundido, 7 → 6 otro piso (6 = historia de
+  entrada, espera círculo), 5 → 4 otra torre, 8 cargar sala, 0xC terminal, 0xA/0xB/0xD-0xF menús. Puertas y terminal
+  escriben el destino y piden la 9 (`0x088BCAA4`); la 9 lo compara con el lugar actual (`0x088BCAD8`). El selector hace lo
+  mismo cuando la escena es 2 sin otra pedida. Torre 1: piso = índice de la tabla `0x0896C398` (archivos `0x840`–`0x851`,
+  `0x864`): 0 Primordium, impares 1–15 = pisos 1–8 (`R2_F1_map*`), pares 2–16 = su sala del jefe (`R2_F1_boss`), 17 = prado
+  de Beatrice (final), 18 = destino de la puerta tipo 11 (sin confirmar qué es). Torres 2–4 = H.E.A.V.E.N.-A/B/C, 33 pisos
+  (índice i = piso i+1; jefe cada 11). `PSPRECOMP_FLOOR_LOG` imprime cada cambio; `PSPRECOMP_FLOOR_AT=<cuadro>:<torre>.<piso>,...`
+  lo prueba en headless (probados 1.2, 1.3, 1.5, 1.15, 1.17, 1.18, 1.0 y 2.0 desde una partida nueva).
 - Falta: probar el multijugador a mano (y en línea con código de sala), el resto del juego; OSK interactivo.

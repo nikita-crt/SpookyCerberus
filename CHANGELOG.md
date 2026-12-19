@@ -2,6 +2,12 @@
 
 From 0.80.2 down, the entries are Ocean Crab's, the project Cyborg Kitty is forked from.
 
+## Unreleased (Cyborg Kitty)
+
+### Added
+- **Floor select** (F1 › Game): go to any floor of the story tower (each floor and its boss room, Primordium, Beatrice's
+  meadow) or of H.E.A.V.E.N.-A/B/C. The game loads it its own way, as its terminal does; your progress stays as it is.
+
 ## 0.2.0 (Cyborg Kitty)
 
 ### Added
