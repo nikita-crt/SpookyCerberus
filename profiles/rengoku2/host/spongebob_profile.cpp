@@ -2652,58 +2652,39 @@ void entity_draw_distance_tick(psprecomp::Runtime &rt) {
         g_scenery_distance.keep(rt, viewport + kViewportFar, static_cast<float>(scenery_distance_scale()));
 }
 
-// 60 fps (Timing.FrameRate >= 60). The engine caps itself at 38.5 fps:
-// CApplication's frame function (0x08804CCC) spins on the system time until
-// 26 ms (`sltiu 26` at 0x08804D28 / 0x08804D6C) have passed since the previous
-// frame, whose start it keeps in ms (u64) at app+0x640. Ageing that stamp by
-// 10 ms turns the cap into 16 ms; from there the VBlank wait at the end of each
-// frame paces the game at 59.94 fps. Game logic uses a measured dt
-// (session+0x00), so its speed does not change.
-constexpr std::uint32_t kApplicationVtable = 0x08A73F00u, kFrameStamp = 0x640u;
-
-// The CApplication (0 before it exists). One object, created at boot: look for
-// its vtable pointer. A wrong match is ruled out by the frame stamp, which must
-// be within the last second.
-std::uint32_t find_application(psprecomp::GuestMemory &mem) {
-    static std::uint32_t app = 0u;
-    if (app != 0u && mem.load32(app) == kApplicationVtable) return app;
-    app = 0u;
-    const std::uint64_t now_ms = virtual_time_us / 1000u;
-    for (std::uint32_t at = 0x08A60000u; at < 0x09F00000u; at += 4u) {
-        if (mem.load32(at) != kApplicationVtable) continue;
-        const std::uint64_t stamp = mem.load32(at + kFrameStamp) |
-                                    (std::uint64_t{mem.load32(at + kFrameStamp + 4u)} << 32u);
-        if (stamp == 0u || stamp > now_ms || now_ms - stamp > 1000u) continue;
-        app = at;
-        std::cerr << "[app] CApplication at " << psprecomp::hex32(app) << "\n";
-        break;
-    }
-    return app;
-}
+// 60 fps (Timing.FrameRate >= 60). Rengoku II ends each frame in 0x08883F6C:
+// it waits for VBlanks until sceDisplayGetVcount has moved on by the byte at
+// 0x08AB15E8 since the last frame (2 in the levels = 30 fps, 1 in some menus).
+// Keeping that byte at 1 lets every VBlank end a frame, but the game moves by a
+// fixed step each frame (checked: frame N is the same picture at 30 and at 60),
+// so at 60 it plays at double speed, as PPSSPP users found with their patch.
+// Only PSPRECOMP_FRAME_RATE=60 turns it on (experiments); the [Timing] FrameRate
+// setting from Ocean Crab is ignored. Real 60 fps would need in-between frames.
+constexpr std::uint32_t kFrameInterval = 0x08AB15E8u;
 
 void frame_rate_tick(psprecomp::Runtime &rt) {
-    constexpr std::uint64_t kAgeMs = 26u - 16u;
     // PSPRECOMP_FRAME_RATE=30|60 overrides the setting; "60@<frame>" keeps the
-    // original cap until that frame (replay a 38 fps recording, then compare).
+    // original rate until that frame (replay a 30 fps recording, then compare).
     static const char *env = std::getenv("PSPRECOMP_FRAME_RATE");
     static const std::uint64_t from_frame = [] {
         const char *at = env != nullptr ? std::strchr(env, '@') : nullptr;
         return at != nullptr ? std::strtoull(at + 1, nullptr, 10) : 0ull;
     }();
-    const int wanted = env != nullptr ? std::atoi(env)
-                       : coop_online() ? static_cast<int>(coop_frame_rate())
-                                      : static_cast<int>(spongebob_render_configuration().timing.frame_rate);
-    if (wanted < 60 || frame_present_count < from_frame) return;
+    const int wanted = env != nullptr ? std::atoi(env) : 30;
     auto &mem = rt.memory();
-    static std::uint64_t aged = ~std::uint64_t{0};
-    const std::uint32_t app = find_application(mem);
-    if (app == 0u) return;
-    const std::uint64_t stamp = mem.load32(app + kFrameStamp) |
-                                (std::uint64_t{mem.load32(app + kFrameStamp + 4u)} << 32u);
-    if (stamp == aged || stamp < kAgeMs) return;  // already aged this frame
-    aged = stamp - kAgeMs;
-    mem.store32(app + kFrameStamp, static_cast<std::uint32_t>(aged));
-    mem.store32(app + kFrameStamp + 4u, static_cast<std::uint32_t>(aged >> 32u));
+    static bool lowered = false;  // we turned a 2 into a 1
+    const std::uint8_t interval = mem.load8(kFrameInterval);
+    if (wanted >= 60 && frame_present_count >= from_frame) {
+        if (interval == 2u) {
+            mem.store8(kFrameInterval, 1u);
+            if (!lowered) std::cerr << "[fps] 60 fps: the game runs at double speed\n";
+            lowered = true;
+        }
+    } else if (lowered) {
+        if (interval == 1u) mem.store8(kFrameInterval, 2u);
+        lowered = false;
+        std::cerr << "[fps] back to the game's 30 fps\n";
+    }
 }
 
 // Cheats (F1 > Cheats, hotkeys J / Tab / F5 / F7), applied once per frame to
@@ -2895,7 +2876,6 @@ void log_main_loop_entries(psprecomp::Runtime &, psprecomp::AllegrexContext &,
 
 // For the modules split out of this file (spongebob_profile_internal.hpp).
 std::uint64_t profile_frame_count() noexcept { return frame_present_count; }
-std::uint32_t profile_find_application(psprecomp::GuestMemory &mem) { return find_application(mem); }
 
 // ---------------------------------------------------------------------------
 // Engine debug log (opt-in with PSPRECOMP_GAME_LOG=1).
@@ -3187,6 +3167,7 @@ void spongebob_profile_tick(psprecomp::Runtime &rt) {
             std::cerr << "[settings] frame " << frame_present_count << ": " << change.section << "." << change.key
                       << " = " << change.value << "\n";
         }
+    frame_rate_tick(rt);
     // F1 > Graphics: resolution, screen shape and MSAA apply between frames.
     if (ge_gpu_backend_active()) ge_gpu_backend_apply_live_settings();
 }
