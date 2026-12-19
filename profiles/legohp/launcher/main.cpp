@@ -564,6 +564,7 @@ bool Window::open() {
     SDL_Rect screen{0, 0, 1280, 800};
     SDL_GetDisplayUsableBounds(0, &screen);
     scale_ = std::max(1.f, std::min(static_cast<float>(screen.h) / 900.f, 2.5f));
+    if (const char *shot_scale = std::getenv("SPOOKYCERBERUS_SHOT_SCALE")) scale_ = std::clamp(std::strtof(shot_scale, nullptr), 1.f, 3.f);  // tests
     window_ = SDL_CreateWindow("Spooky Cerberus", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                static_cast<int>(900 * scale_), static_cast<int>(560 * scale_), SDL_WINDOW_RESIZABLE);
     if (window_ != nullptr) renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_PRESENTVSYNC);
