@@ -49,3 +49,6 @@ dumps/
 
 # Input recordings
 /*.bin
+
+# Analysis reports psp_recomp writes from the game's EBOOT
+psp_report_*.csv
