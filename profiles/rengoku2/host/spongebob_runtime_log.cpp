@@ -5,6 +5,8 @@
 #include <ctime>
 #include <fstream>
 #include <iomanip>
+#include <map>
+#include <iostream>
 #include <mutex>
 #include <sstream>
 
@@ -104,6 +106,15 @@ void runtime_log_error(std::string_view category, std::string_view message) {
     std::ostringstream out;
     out << category << ": " << message;
     runtime_log_line(out.str());
+    // Also on the console, the first few of each kind: these were silent unless
+    // the log file was on (a failed GPU allocation left garbage on screen unseen).
+    static std::mutex mutex;
+    static std::map<std::string, int, std::less<>> told;
+    std::lock_guard<std::mutex> guard(mutex);
+    if (int &count = told[std::string(category)]; count < 5) {
+        ++count;
+        std::cerr << "[error] " << out.str() << (count == 5 ? " (no more of these)" : "") << "\n";
+    }
 }
 
 }

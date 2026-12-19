@@ -127,6 +127,7 @@ struct Target {
     VkFramebuffer framebuffer{};
     VkImageLayout depth_layout{VK_IMAGE_LAYOUT_UNDEFINED};
     std::uint64_t last_render_epoch{};
+    std::uint64_t last_sampled_epoch{};  // read as a texture by another target's draw
     bool created{};
 };
 
@@ -324,6 +325,7 @@ struct VulkanState {
     // and `split` is what is shown or read back.
     GpuImage split{};
     std::uint32_t split_view{};    // the view of the frame being finished: 0 none, 1 left, 2 right
+    bool out_of_memory{};          // a framebuffer image could not be made, even after freeing old ones
     bool split_fresh{};            // `split` holds nothing yet: clear it first
     std::uint32_t split_only{};    // 1 or 2: whole frames of that view only (online)
     GeGpuBackendReport report{};
@@ -470,6 +472,7 @@ bool create_buffer(VulkanState &s, VkDeviceSize size, VkBufferUsageFlags usage,
     info.size = size;
     info.usage = usage;
     info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    memory = VK_NULL_HANDLE;
     if (vkCreateBuffer(s.device, &info, nullptr, &buffer) != VK_SUCCESS) {
         error = "vkCreateBuffer failed";
         return false;
@@ -484,11 +487,19 @@ bool create_buffer(VulkanState &s, VkDeviceSize size, VkBufferUsageFlags usage,
         vkAllocateMemory(s.device, &alloc, nullptr, &memory) != VK_SUCCESS ||
         vkBindBufferMemory(s.device, buffer, memory, 0) != VK_SUCCESS) {
         error = "Vulkan buffer memory allocation failed";
+        if (memory != VK_NULL_HANDLE) vkFreeMemory(s.device, memory, nullptr);  // nothing half-made left
+        vkDestroyBuffer(s.device, buffer, nullptr);
+        memory = VK_NULL_HANDLE;
+        buffer = VK_NULL_HANDLE;
         return false;
     }
     if (mapped != nullptr &&
         vkMapMemory(s.device, memory, 0, size, 0, mapped) != VK_SUCCESS) {
         error = "vkMapMemory failed";
+        vkFreeMemory(s.device, memory, nullptr);
+        vkDestroyBuffer(s.device, buffer, nullptr);
+        memory = VK_NULL_HANDLE;
+        buffer = VK_NULL_HANDLE;
         return false;
     }
     return true;
@@ -515,10 +526,62 @@ void transition_image(VkCommandBuffer command, VkImage image, VkImageLayout &cur
     current = next;
 }
 
+void destroy_image(VulkanState &s, GpuImage &image) noexcept;
+void destroy_target(VulkanState &s, Target &target) noexcept;
+
+// Out of GPU memory (high resolution and MSAA on a small card, or other programs
+// using it): wait for the GPU, then free the textures no frame has used for a
+// while; they are made again if a draw needs them. False when there was none.
+bool release_unused_textures(VulkanState &s) {
+    std::vector<std::uint64_t> stale;
+    for (const auto &entry : s.textures)
+        if (!entry.second.dirty && entry.second.gpu.image != VK_NULL_HANDLE &&
+            entry.second.last_used_epoch + 2u < s.frame_epoch)
+            stale.push_back(entry.first);
+    // Then the images of places in VRAM the game has not drawn to nor read from for
+    // ten seconds (each is a full-size picture, with MSAA and depth: about 170 MB
+    // at 6x): menus and movies leave them behind. Drawn again, one is made again.
+    std::vector<std::uint32_t> old_targets;
+    for (const auto &entry : s.targets) {
+        const Target &target = entry.second;
+        const std::uint64_t last = std::max(target.last_render_epoch, target.last_sampled_epoch);
+        if (target.address != s.display_framebuffer && &target != s.current_target && last + 600u < s.frame_epoch)
+            old_targets.push_back(entry.first);
+    }
+    if (stale.empty() && old_targets.empty()) return false;
+    vkDeviceWaitIdle(s.device);
+    for (const std::uint64_t key : stale) {
+        const auto found = s.textures.find(key);
+        if (found == s.textures.end()) continue;
+        destroy_image(s, found->second.gpu);
+        s.textures.erase(found);
+    }
+    for (const std::uint32_t address : old_targets) {
+        const auto found = s.targets.find(address);
+        if (found == s.targets.end()) continue;
+        destroy_target(s, found->second);
+        s.targets.erase(found);
+    }
+    std::cerr << "[vulkan] out of GPU memory: freed " << stale.size() << " textures and " << old_targets.size()
+              << " framebuffer images no recent frame used\n";
+    return true;
+}
+
 bool create_image(VulkanState &s, GpuImage &image, std::uint32_t width, std::uint32_t height,
                   std::uint32_t mips, VkFormat format, VkImageUsageFlags usage,
                   VkImageAspectFlags aspect, std::string &error,
                   VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT) {
+    // A failure leaves no half-made image behind: callers create an image when its
+    // handle is null, and one left without memory was used as if it were fine
+    // (garbage in the picture until the game ended).
+    const auto undo = [&] {
+        if (image.view != VK_NULL_HANDLE) vkDestroyImageView(s.device, image.view, nullptr);
+        if (image.image != VK_NULL_HANDLE) vkDestroyImage(s.device, image.image, nullptr);
+        if (image.memory != VK_NULL_HANDLE) vkFreeMemory(s.device, image.memory, nullptr);
+        image.view = VK_NULL_HANDLE;
+        image.image = VK_NULL_HANDLE;
+        image.memory = VK_NULL_HANDLE;
+    };
     image.width = width;
     image.height = height;
     image.mips = mips;
@@ -535,8 +598,11 @@ bool create_image(VulkanState &s, GpuImage &image, std::uint32_t width, std::uin
     info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     if (vkCreateImage(s.device, &info, nullptr, &image.image) != VK_SUCCESS) {
         error = "vkCreateImage failed";
+        image.image = VK_NULL_HANDLE;
         return false;
     }
+    image.memory = VK_NULL_HANDLE;
+    image.view = VK_NULL_HANDLE;
     VkMemoryRequirements requirements{};
     vkGetImageMemoryRequirements(s.device, image.image, &requirements);
     VkMemoryAllocateInfo alloc{};
@@ -545,10 +611,14 @@ bool create_image(VulkanState &s, GpuImage &image, std::uint32_t width, std::uin
     alloc.memoryTypeIndex = find_memory_type(s, requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     if (alloc.memoryTypeIndex == 0xFFFFFFFFu)
         alloc.memoryTypeIndex = find_memory_type(s, requirements.memoryTypeBits, 0);
-    if (alloc.memoryTypeIndex == 0xFFFFFFFFu ||
-        vkAllocateMemory(s.device, &alloc, nullptr, &image.memory) != VK_SUCCESS ||
-        vkBindImageMemory(s.device, image.image, image.memory, 0) != VK_SUCCESS) {
+    bool allocated = alloc.memoryTypeIndex != 0xFFFFFFFFu &&
+                     vkAllocateMemory(s.device, &alloc, nullptr, &image.memory) == VK_SUCCESS;
+    if (!allocated && alloc.memoryTypeIndex != 0xFFFFFFFFu && release_unused_textures(s))
+        allocated = vkAllocateMemory(s.device, &alloc, nullptr, &image.memory) == VK_SUCCESS;
+    if (!allocated) image.memory = VK_NULL_HANDLE;
+    if (!allocated || vkBindImageMemory(s.device, image.image, image.memory, 0) != VK_SUCCESS) {
         error = "Vulkan image memory allocation failed";
+        undo();
         return false;
     }
     VkImageViewCreateInfo view{};
@@ -561,6 +631,8 @@ bool create_image(VulkanState &s, GpuImage &image, std::uint32_t width, std::uin
     view.subresourceRange.layerCount = 1u;
     if (vkCreateImageView(s.device, &view, nullptr, &image.view) != VK_SUCCESS) {
         error = "vkCreateImageView failed";
+        image.view = VK_NULL_HANDLE;
+        undo();
         return false;
     }
     image.layout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -757,7 +829,10 @@ struct TextureInTarget {
 TextureInTarget find_texture_target(VulkanState &s, const GeGpuDrawDescriptor &draw) {
     if (!draw.texture_enabled || (draw.texture_address & 0x0F000000u) != 0x04000000u) return {};
     const std::uint32_t address = draw.texture_address & 0x001FFFF0u;
-    if (Target *exact = find_target(s, address)) return {exact, 0.0f, 0.0f};
+    if (Target *exact = find_target(s, address)) {
+        exact->last_sampled_epoch = s.frame_epoch;  // read as a texture: keep it
+        return {exact, 0.0f, 0.0f};
+    }
     const std::uint32_t bytes = draw.texture_format == 3u ? 4u : draw.texture_format <= 2u ? 2u : 0u;
     const std::uint32_t stride = draw.texture_buffer_width != 0u ? draw.texture_buffer_width : draw.texture_width;
     if (bytes == 0u || stride == 0u) return {};
@@ -765,15 +840,31 @@ TextureInTarget find_texture_target(VulkanState &s, const GeGpuDrawDescriptor &d
         if (address <= start) continue;
         const std::uint32_t pixel = (address - start) / bytes;
         if (pixel / stride >= target.logical_height) continue;
+        target.last_sampled_epoch = s.frame_epoch;
         return {&target, static_cast<float>(pixel % stride), static_cast<float>(pixel / stride)};
     }
     return {};
 }
 
+bool build_target(VulkanState &s, Target &target, std::uint32_t address, std::string &error);
+
+// A failure leaves nothing behind (the half-made images used to leak, once per
+// frame, until the card was full); out of memory, old images are freed and it
+// tries once more.
 bool ensure_target(VulkanState &s, std::uint32_t address, std::string &error) {
     address &= 0x001FFFF0u;
     if (find_target(s, address) != nullptr) return true;
-    Target target{};
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        Target target{};
+        if (build_target(s, target, address, error)) return true;
+        destroy_target(s, target);
+        if (attempt == 0 && !release_unused_textures(s)) break;
+    }
+    s.out_of_memory = true;  // ge_gpu_backend_apply_live_settings lowers the quality
+    return false;
+}
+
+bool build_target(VulkanState &s, Target &target, std::uint32_t address, std::string &error) {
     target.address = address;
     target.logical_width = kReferenceWidth;
     target.logical_height = kReferenceHeight;
@@ -850,6 +941,9 @@ bool ensure_target(VulkanState &s, std::uint32_t address, std::string &error) {
     }
     target.created = true;
     s.targets.emplace(address, std::move(target));
+    target = Target{};  // moved into the map: nothing for the caller to destroy
+    std::cerr << "[vulkan] framebuffer image for VRAM 0x" << std::hex << address << std::dec << " (" << s.targets.size()
+              << " in all, " << s.target_width << "x" << s.target_height << ")\n";
     ++s.report.framebuffer_targets_observed;
     ++s.report.native_framebuffer_targets;
     s.report.depth_image_created = true;
@@ -2917,7 +3011,8 @@ bool ensure_depth_effects(VulkanState &s) {
         if (!create_image(s, image, width, height, 1u, format,
                           VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
                           error)) {
-            std::cerr << "[vulkan] depth effects: " << error << "\n";
+            static int told = 0;  // retried every frame: say it a few times only
+            if (told++ < 3) std::cerr << "[vulkan] depth effects: " << error << (told == 3 ? " (no more of these)" : "") << "\n";
             return false;
         }
         VkFramebufferCreateInfo framebuffer{};
@@ -4085,6 +4180,24 @@ void ge_gpu_backend_apply_live_settings() noexcept {
     VulkanState &s = state();
     std::lock_guard<std::recursive_mutex> guard(s.mutex);
     if (!s.enabled || s.device == VK_NULL_HANDLE) return;
+    // The card is full (high resolution and MSAA on a small card, or other
+    // programs on it): without a framebuffer image the game's picture turns to
+    // garbage, so step down, MSAA first, then the internal resolution, for this
+    // run only (the saved settings stay as they are).
+    if (s.out_of_memory) {
+        s.out_of_memory = false;
+        RenderingConfiguration &rendering = spongebob_render_configuration_mutable().rendering;
+        const bool scaled = rendering.internal_resolution_mode == InternalResolutionMode::Scale;
+        if (rendering.msaa > 1u) {
+            rendering.msaa /= 2u;
+            std::cerr << "[vulkan] not enough GPU memory: MSAA lowered to " << rendering.msaa << "x for this run\n";
+        } else if (scaled && rendering.internal_scale > 1u) {
+            --rendering.internal_scale;
+            if (rendering.internal_scale == 1u) rendering.internal_resolution_mode = InternalResolutionMode::PspNative;
+            std::cerr << "[vulkan] not enough GPU memory: internal resolution lowered to " << rendering.internal_scale
+                      << "x for this run\n";
+        }
+    }
     const InternalResolutionDimensions dims = resolve_internal_resolution(spongebob_render_configuration());
     const std::uint32_t width = std::max<std::uint32_t>(1u, dims.width);
     const std::uint32_t height = std::max<std::uint32_t>(1u, dims.height);
@@ -4336,6 +4449,7 @@ bool ge_gpu_backend_finish_color_frame(std::uint64_t vblank) noexcept {
             } else if (batch.framebuffer_feedback) {
                 if (Target *feedback = find_target(s, batch.feedback_address);
                     feedback != nullptr && feedback->color.view != VK_NULL_HANDLE) {
+                    feedback->last_sampled_epoch = s.frame_epoch;
                     const VkDescriptorSet feedback_set =
                         descriptor_for_draw(s, feedback->color, batch.draw, error);
                     if (feedback_set != VK_NULL_HANDLE) {
