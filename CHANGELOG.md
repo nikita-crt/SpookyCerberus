@@ -2,6 +2,12 @@
 
 From 0.80.2 down, the entries are Ocean Crab's, the project Cyborg Kitty is forked from.
 
+## Unreleased (Cyborg Kitty)
+
+### Added
+- **Purgatorium Mode with another player**: the PSP's ad hoc connections (PTP) are emulated, so two copies of the game can
+  form a party and fight (F1 › Co-op › Mini games, local or online).
+
 ## 0.1.9 (Cyborg Kitty)
 
 ### Fixed

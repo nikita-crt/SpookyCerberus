@@ -14,6 +14,7 @@
 #include "spongebob_runtime_log.hpp"
 
 #include <cerrno>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -120,6 +121,11 @@ std::uint64_t configured_max_dispatches() {
 } // namespace
 
 int main(int argc, char **argv) {
+    // PSPRECOMP_LOG_FILE=<file>: the log goes there (tests that run two copies
+    // of the game give each one its own, with PSPRECOMP_SEAT2_LOG_FILE).
+    if (const char *log = std::getenv("PSPRECOMP_LOG_FILE"); log != nullptr && *log != '\0') {
+        if (std::freopen(log, "w", stderr) != nullptr) std::setvbuf(stderr, nullptr, _IOLBF, 1 << 16);
+    }
     spongebob::adhoc_set_command_line(argc, argv);
     try {
         const std::filesystem::path executable_directory =

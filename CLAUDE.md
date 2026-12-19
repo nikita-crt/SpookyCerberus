@@ -137,5 +137,15 @@ funcionaran (nivel en ~2400) ya no sirven.
   cada uno). **No correr más de 2 copias con gamescope a la vez**: con 3–5 salen imágenes corruptas y gamescope se cuelga.
 - **Purgatorium Mode = multijugador ad hoc** (grupo `REN592US`). `sceLibFont` en `rengoku_font.cpp` (Roboto con
   stb_truetype; `PSPRECOMP_FONT_LOG`). Ad hoc: `sceNetAdhocctlConnect`, GetState/GetParameter/GetNameByAddr; el cuadro de
-  mensaje pasa solo de Init a Visible. **Falta para jugar con alguien: PTP (TCP ad hoc) y GameMode** (hoy "not available").
-- Falta: PTP y GameMode (multijugador), el resto del juego; OSK interactivo.
+  mensaje pasa solo de Init a Visible. **PTP (TCP ad hoc) emulado** en `spongebob_adhoc.cpp` (2026-12-19): conexión hecha
+  al llegar el Connect (como TCP; el juego conecta con 100 ms de plazo), go-back-N con ack acumulado, un hilo propio de red
+  responde cada 1 ms. Las llamadas que esperan (`not_yet`) duermen el hilo y repiten la llamada (`wait_and_call_again` en
+  `spongebob_profile.cpp`, que marca un cambio de hilo aunque vuelva el mismo); plazos a reloj real. GameMode (`Create/Join
+  EnterGameMode`, master/replica) también, sin probar: el Purgatorium no lo usa (la batalla va por PDP, puerto 0x1F96).
+  Probado con dos copias locales: forman grupo, entran a la batalla y se mandan ~6000 paquetes cada una; sin verificar a ojo
+  que se vean (aparecen lejos). Prueba: `cp -r msr msA`, `PSPRECOMP_ADHOC=local PSPRECOMP_MEMORY_STICK=msA`, guion del J1
+  `<menú>,3600-3610=0x2000,7200-7210=0x2000,7600-7610=0x2000` (Form new party, listo, combate) y del J2 en
+  `PSPRECOMP_SEAT2_INPUT_SCRIPT` `<menú>,3600-3605=0x20,5000-5010=0x2000,5600-5610=0x2000,6800-6810=0x2000` (Join party),
+  con `<menú>` = `1000-1010=0x8,1150-1155=0x8,1500-1510=0x2000,2600-2610=0x4000,2900-2905=0x40,3100-3110=0x2000`; la
+  batalla empieza hacia el cuadro 8500. `PSPRECOMP_LOG_FILE` (y `PSPRECOMP_SEAT2_LOG_FILE`) separa el registro de cada copia.
+- Falta: probar el multijugador a mano (y en línea con código de sala), el resto del juego; OSK interactivo.

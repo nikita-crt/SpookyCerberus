@@ -53,6 +53,11 @@ constexpr socket_t kNoSocket = -1;
 #endif
 
 namespace spongebob {
+
+// spongebob_profile.cpp
+std::uint64_t game_time_us() noexcept;
+bool wait_and_call_again(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx, std::uint64_t wait_us);
+
 namespace {
 
 using Clock = std::chrono::steady_clock;
@@ -61,17 +66,23 @@ using Group = std::array<char, 8>;
 
 constexpr std::uint16_t kDefaultPort = kAdhocDefaultPort;
 constexpr std::uint32_t kMagic = 0x4841434Fu;  // "OCAH"
-constexpr std::uint8_t kVersion = 1u;
+constexpr std::uint8_t kVersion = 2u;  // 2: PTP and game mode (Cyborg Kitty)
 
 // sceNetAdhoc error codes.
 constexpr std::uint32_t kErrorWouldBlock = 0x80410709u;
 constexpr std::uint32_t kErrorTimeout = 0x80410715u;
 constexpr std::uint32_t kErrorNotEnoughSpace = 0x80410706u;
 constexpr std::uint32_t kErrorInvalidSocket = 0x80410701u;
+constexpr std::uint32_t kErrorPortInUse = 0x8041070Au;
+constexpr std::uint32_t kErrorNotConnected = 0x8041070Bu;
+constexpr std::uint32_t kErrorDisconnected = 0x8041070Cu;
+constexpr std::uint32_t kErrorInvalidArgument = 0x80410711u;
+constexpr std::uint32_t kErrorConnectionRefused = 0x80410718u;
+constexpr std::uint32_t kErrorNotInGameMode = 0x8041071Bu;
 constexpr std::uint32_t kPdpNonblocking = 1u;
 
 // sceNetAdhocctl handler events.
-enum : std::uint32_t { kEventError = 0u, kEventConnect = 1u, kEventDisconnect = 2u, kEventScan = 3u };
+enum : std::uint32_t { kEventError = 0u, kEventConnect = 1u, kEventDisconnect = 2u, kEventScan = 3u, kEventGame = 4u };
 
 // sceUtilityMsgDialog status.
 enum : std::uint32_t { kDialogNone = 0u, kDialogInit = 1u, kDialogVisible = 2u, kDialogQuit = 3u, kDialogFinished = 4u };
@@ -89,6 +100,7 @@ struct Beacon {
     std::uint8_t connected;  // 1: in `group`
     std::uint8_t hosting;    // 1: made `group`
     char nickname[32];
+    std::uint8_t game_mode;  // 1: in game mode
 };
 struct Datagram {
     Header header;
@@ -98,7 +110,26 @@ struct Datagram {
     std::uint16_t destination_port;
     // payload follows
 };
+// Ad hoc TCP (PTP): a datagram (same first fields) with a kind and sequence
+// numbers. Each side keeps what it sent until the other acknowledges it and
+// sends it again meanwhile, so nothing is lost or out of order, also online.
+struct PtpPacket {
+    Header header;  // type 3
+    Mac source;
+    Mac destination;
+    std::uint16_t source_port;
+    std::uint16_t destination_port;
+    std::uint8_t kind;  // PtpKind
+    std::uint8_t pad[3];
+    std::uint32_t seq;
+    std::uint32_t ack;
+    // payload follows (data)
+};
 #pragma pack(pop)
+
+enum PtpKind : std::uint8_t { kPtpConnect = 1u, kPtpAccepted = 2u, kPtpData = 3u, kPtpAck = 4u, kPtpClose = 5u, kPtpRefused = 6u };
+// Packet types: 1 beacon, 2 PDP datagram, 3 PTP, 4 game mode data, 5 game mode members.
+enum : std::uint8_t { kTypeBeacon = 1u, kTypeDatagram = 2u, kTypePtp = 3u, kTypeGameData = 4u, kTypeGameMembers = 5u };
 
 struct Packet {
     Mac source;
@@ -109,6 +140,28 @@ struct Packet {
 struct PdpSocket {
     std::uint16_t port{};
     std::deque<Packet> queue;
+};
+
+// A PTP socket: listening on a port, or one end of a connection.
+struct PtpSocket {
+    bool listening{};
+    std::uint16_t port{};
+    Mac remote{};
+    std::uint16_t remote_port{};
+    enum class Step { Closed, Connecting, Open, Refused, Gone } step{Step::Closed};
+    std::deque<std::uint32_t> backlog;  // listening: connections made, not accepted by the game yet
+    std::uint32_t backlog_max{8u};
+    std::uint32_t next_seq{1u}, expected{1u};
+    std::deque<std::pair<std::uint32_t, std::vector<std::uint8_t>>> unacked;  // sent, not acknowledged yet
+    std::deque<std::uint8_t> incoming;  // received, not read yet
+    Clock::time_point last_send{};
+};
+
+// Game mode: each game shares a block of its memory (its master); the others
+// keep a copy of it (a replica), refreshed whenever the owner updates it.
+struct Replica {
+    Mac mac{};
+    std::uint32_t data{}, size{};
 };
 
 struct Handler {
@@ -128,6 +181,7 @@ struct Peer {
     Group group{};
     bool connected{};
     bool hosting{};
+    bool game_mode{};
     std::string nickname;
     Endpoint via{};
     Clock::time_point seen{};
@@ -172,7 +226,20 @@ struct State {
     std::uint32_t next_handler{};
     std::deque<Event> events;
     std::map<std::uint32_t, PdpSocket> sockets;
+    std::map<std::uint32_t, PtpSocket> ptp;  // ids shared with `sockets`
     std::uint32_t next_socket{1u};
+    std::uint16_t next_ephemeral_port{0xC000u};
+    std::map<std::uint64_t, std::uint64_t> waits;  // calls that wait: when they started (real time, µs)
+    bool parked{};                                 // this call put its thread to sleep
+    // Game mode.
+    bool game_mode{}, game_mode_master{}, game_mode_ready{};
+    std::vector<Mac> members;  // in the order every game sees them (the master's)
+    Mac game_mode_host{};
+    std::uint32_t master_data{}, master_size{};
+    std::map<std::uint32_t, Replica> replicas;
+    std::uint32_t next_replica{1u};
+    std::map<std::uint32_t, std::pair<std::vector<std::uint8_t>, bool>> game_data;  // by mac_key: latest, new
+    Clock::time_point last_members{};
     std::uint64_t sent{}, received{};
     std::string error;
     bool pending_local{};
@@ -184,13 +251,42 @@ struct State {
 };
 
 State &state() {
-    static State s;
+    static State &s = *new State;  // never destroyed: the network thread may still use it at exit
     return s;
+}
+
+void pump(State &s);
+
+// The PSP answers the network on its own (a system thread): connections are
+// made and packets acknowledged while the game loads a level or waits. This
+// thread does the same, every millisecond, from the first network call.
+void start_network_thread() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        std::thread([] {
+            for (;;) {
+                {
+                    State &s = state();
+                    std::lock_guard lock(s.mutex);
+                    if (s.socket != kNoSocket) pump(s);
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }).detach();
+    });
 }
 
 bool trace() {
     static const bool on = std::getenv("PSPRECOMP_ADHOC_LOG") != nullptr;
     return on;
+}
+
+int adhoc_seat_number();
+// "[adhoc] " or "[adhoc p2] " (two copies write to one log) and the time in ms.
+std::string tag() {
+    static const auto start = std::chrono::steady_clock::now();
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    return std::string(adhoc_seat_number() == 2 ? "[adhoc p2 " : "[adhoc ") + std::to_string(ms) + "] ";
 }
 
 std::string mac_text(const Mac &mac) {
@@ -362,6 +458,7 @@ void start(State &s) {
 void configure(State &s) {
     if (s.configured) return;
     s.configured = true;
+    start_network_thread();
     s.name = spongebob_render_configuration().coop.name;
     const char *text = std::getenv("PSPRECOMP_ADHOC");
     const std::string mode = text != nullptr ? text : "";
@@ -486,6 +583,7 @@ Beacon make_beacon(const State &s) {
     beacon.connected = s.connected ? 1u : 0u;
     beacon.hosting = s.group_hosting ? 1u : 0u;
     std::snprintf(beacon.nickname, sizeof beacon.nickname, "%s", s.name.c_str());
+    beacon.game_mode = s.game_mode ? 1u : 0u;
     return beacon;
 }
 
@@ -533,6 +631,7 @@ void on_beacon(State &s, const Beacon &beacon, const Endpoint &from) {
     peer->group = beacon.group;
     peer->connected = beacon.connected != 0u;
     peer->hosting = beacon.hosting != 0u;
+    peer->game_mode = beacon.game_mode != 0u;
     peer->nickname.assign(beacon.nickname, strnlen(beacon.nickname, sizeof beacon.nickname));
     peer->via = from;
     peer->seen = Clock::now();
@@ -551,13 +650,160 @@ void deliver_datagram(State &s, const Datagram &datagram, const std::uint8_t *pa
     }
 }
 
+// --- PTP ------------------------------------------------------------------------------------------
+
+void send_ptp(State &s, const PtpSocket &socket, std::uint8_t kind, std::uint32_t seq = 0u, std::uint32_t ack = 0u,
+              const std::vector<std::uint8_t> *data = nullptr) {
+    PtpPacket packet{};
+    packet.header = {kMagic, kVersion, kTypePtp};
+    packet.source = s.mac;
+    packet.destination = socket.remote;
+    packet.source_port = socket.port;
+    packet.destination_port = socket.remote_port;
+    packet.kind = kind;
+    packet.seq = seq;
+    packet.ack = ack;
+    std::vector<std::uint8_t> bytes(sizeof packet + (data != nullptr ? data->size() : 0u));
+    std::memcpy(bytes.data(), &packet, sizeof packet);
+    if (data != nullptr && !data->empty()) std::memcpy(bytes.data() + sizeof packet, data->data(), data->size());
+    send_out(s, bytes.data(), bytes.size(), &socket.remote);
+}
+
+// A reply to a packet that has no socket here (a refusal).
+void send_ptp_reply(State &s, const PtpPacket &to, std::uint8_t kind) {
+    PtpSocket socket;
+    socket.port = to.destination_port;
+    socket.remote = to.source;
+    socket.remote_port = to.source_port;
+    send_ptp(s, socket, kind);
+}
+
+PtpSocket *ptp_connection(State &s, const PtpPacket &packet) {
+    for (auto &[id, socket] : s.ptp)
+        if (!socket.listening && socket.port == packet.destination_port && socket.remote == packet.source &&
+            socket.remote_port == packet.source_port)
+            return &socket;
+    return nullptr;
+}
+
+void on_ptp(State &s, const PtpPacket &packet, const std::uint8_t *payload, std::size_t size) {
+    PtpSocket *socket = ptp_connection(s, packet);
+    switch (packet.kind) {
+    case kPtpConnect:
+        if (socket != nullptr) {  // it did not hear the answer: again
+            if (socket->step == PtpSocket::Step::Open) send_ptp(s, *socket, kPtpAccepted);
+            return;
+        }
+        // As TCP does, the connection is made at once and waits for the game to
+        // accept it: the other side's connect does not wait on this game's loop.
+        for (auto &[id, listener] : s.ptp) {
+            if (!listener.listening || listener.port != packet.destination_port) continue;
+            if (listener.backlog.size() >= listener.backlog_max) {
+                if (trace()) std::cerr << tag() << "PTP: backlog full on port " << listener.port << "\n";
+                break;
+            }
+            const std::uint32_t made = s.next_socket++;
+            listener.backlog.push_back(made);
+            PtpSocket &socket = s.ptp[made];  // `listener` may move: not used after this
+            socket.port = packet.destination_port;
+            socket.remote = packet.source;
+            socket.remote_port = packet.source_port;
+            socket.step = PtpSocket::Step::Open;
+            send_ptp(s, socket, kPtpAccepted);
+            if (trace()) std::cerr << tag() << "PTP: " << mac_text(packet.source) << " connected to port " << packet.destination_port << "\n";
+            return;
+        }
+        if (trace()) std::cerr << tag() << "PTP: refused " << mac_text(packet.source) << " (port " << packet.destination_port << ")\n";
+        send_ptp_reply(s, packet, kPtpRefused);
+        return;
+    case kPtpAccepted:
+        if (socket != nullptr && socket->step == PtpSocket::Step::Connecting) {
+            socket->step = PtpSocket::Step::Open;
+            if (trace()) std::cerr << tag() << "PTP: connected to " << mac_text(packet.source) << " port " << packet.source_port << "\n";
+        }
+        return;
+    case kPtpRefused:
+        if (socket != nullptr && socket->step == PtpSocket::Step::Connecting) socket->step = PtpSocket::Step::Refused;
+        return;
+    case kPtpData:
+        if (socket == nullptr || socket->step != PtpSocket::Step::Open) return;
+        if (packet.seq == socket->expected) {
+            socket->incoming.insert(socket->incoming.end(), payload, payload + size);
+            ++socket->expected;
+        }
+        send_ptp(s, *socket, kPtpAck, 0u, socket->expected - 1u);  // what arrived so far, in order
+        return;
+    case kPtpAck:
+        if (socket == nullptr) return;
+        while (!socket->unacked.empty() && socket->unacked.front().first <= packet.ack) socket->unacked.pop_front();
+        return;
+    case kPtpClose:
+        if (socket != nullptr) socket->step = PtpSocket::Step::Gone;
+        return;
+    default: return;
+    }
+}
+
+// Asking again, sending again what was not acknowledged.
+void ptp_resend(State &s, Clock::time_point now) {
+    for (auto &[id, socket] : s.ptp) {
+        if (socket.listening || now - socket.last_send < std::chrono::milliseconds(200)) continue;
+        if (socket.step == PtpSocket::Step::Connecting) {
+            send_ptp(s, socket, kPtpConnect);
+            socket.last_send = now;
+        } else if (socket.step == PtpSocket::Step::Open && !socket.unacked.empty()) {
+            std::size_t n = 0u;
+            for (const auto &[seq, data] : socket.unacked) {
+                send_ptp(s, socket, kPtpData, seq, 0u, &data);
+                if (++n == 32u) break;
+            }
+            socket.last_send = now;
+        }
+    }
+}
+
+// --- game mode --------------------------------------------------------------------------------------
+
+void send_game_members(State &s) {
+    std::vector<std::uint8_t> bytes(sizeof(Datagram) + 1u + s.members.size() * 6u);
+    Datagram datagram{};
+    datagram.header = {kMagic, kVersion, kTypeGameMembers};
+    datagram.source = s.mac;
+    datagram.destination.fill(0xFFu);
+    std::memcpy(bytes.data(), &datagram, sizeof datagram);
+    bytes[sizeof datagram] = static_cast<std::uint8_t>(s.members.size());
+    for (std::size_t i = 0; i < s.members.size(); ++i)
+        std::memcpy(bytes.data() + sizeof datagram + 1u + i * 6u, s.members[i].data(), 6u);
+    send_out(s, bytes.data(), bytes.size());
+}
+
+void game_mode_tick(State &s, Clock::time_point now) {
+    if (!s.game_mode) return;
+    if (s.game_mode_master && now - s.last_members > std::chrono::milliseconds(300)) {
+        send_game_members(s);
+        s.last_members = now;
+    }
+    if (s.game_mode_ready) return;
+    // Ready when everyone in the list is in game mode too (the master's list: a
+    // replica waits for it).
+    if (s.members.empty()) return;
+    for (const Mac &member : s.members) {
+        if (member == s.mac) continue;
+        const Peer *peer = peer_of(s, member);
+        if (peer == nullptr || !peer->game_mode) return;
+    }
+    s.game_mode_ready = true;
+    std::cerr << "[adhoc] game mode: all " << s.members.size() << " players are in\n";
+    s.events.push_back({kEventGame, 0u});
+}
+
 void pump(State &s) {
     configure(s);
     if (s.socket == kNoSocket) return;
     room_poll(s);
     const auto now = Clock::now();
     if (now - s.last_beacon > std::chrono::milliseconds(200)) send_beacon(s);
-    std::array<std::uint8_t, 2048> buffer{};
+    static std::vector<std::uint8_t> buffer(65536u);
     for (;;) {
         sockaddr_in address{};
         socklen_t address_size = sizeof address;
@@ -593,18 +839,41 @@ void pump(State &s) {
                 send_out(s, buffer.data(), size, nullptr, &from);  // the other guests learn about this one
             }
             on_beacon(s, beacon, from);
-        } else if (header.type == 2u && size >= sizeof(Datagram)) {
+        } else if (header.type >= kTypeDatagram && header.type <= kTypeGameMembers && size >= sizeof(Datagram)) {
             Datagram datagram{};
             std::memcpy(&datagram, buffer.data(), sizeof datagram);
             if (s.mode == AdhocMode::Host && datagram.destination != s.mac) send_out(s, buffer.data(), size, &datagram.destination, &from);
-            if (is_broadcast(datagram.destination) || datagram.destination == s.mac)
-                deliver_datagram(s, datagram, buffer.data() + sizeof(Datagram), size - sizeof(Datagram));
+            if (!is_broadcast(datagram.destination) && datagram.destination != s.mac) continue;
+            const std::uint8_t *payload = buffer.data() + sizeof(Datagram);
+            const std::size_t length = size - sizeof(Datagram);
+            if (header.type == kTypeDatagram) {
+                deliver_datagram(s, datagram, payload, length);
+            } else if (header.type == kTypePtp && size >= sizeof(PtpPacket)) {
+                PtpPacket packet{};
+                std::memcpy(&packet, buffer.data(), sizeof packet);
+                on_ptp(s, packet, buffer.data() + sizeof packet, size - sizeof packet);
+            } else if (header.type == kTypeGameData) {
+                auto &latest = s.game_data[mac_key(datagram.source)];
+                latest.first.assign(payload, payload + length);
+                latest.second = true;
+            } else if (header.type == kTypeGameMembers && length >= 1u && s.game_mode && !s.game_mode_master &&
+                       datagram.source == s.game_mode_host) {
+                const std::size_t count = std::min<std::size_t>(payload[0], (length - 1u) / 6u);
+                s.members.assign(count, Mac{});
+                for (std::size_t i = 0; i < count; ++i) std::memcpy(s.members[i].data(), payload + 1u + i * 6u, 6u);
+            }
         }
     }
+    ptp_resend(s, now);
+    game_mode_tick(s, now);
     // Games that went quiet have left.
     for (auto it = s.peers.begin(); it != s.peers.end();) {
         if (now - it->seen > std::chrono::seconds(6)) {
             std::cerr << "[adhoc] " << it->nickname << " left\n";
+            for (auto &[id, socket] : s.ptp)
+                if (!socket.listening && socket.remote == it->mac &&
+                    (socket.step == PtpSocket::Step::Open || socket.step == PtpSocket::Step::Connecting))
+                    socket.step = PtpSocket::Step::Gone;
             s.guests.erase(mac_key(it->mac));
             it = s.peers.erase(it);
         } else {
@@ -640,14 +909,23 @@ void deliver(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &caller, S
 
 using Hle = void (*)(psprecomp::Runtime &, psprecomp::AllegrexContext &, State &);
 
+// A waiting call, known by its thread (the stack pointer): a thread is in one
+// call at a time, and the program counter differs between the first call and
+// the one made again after the wait.
+std::uint64_t wait_key(const psprecomp::AllegrexContext &ctx) { return ctx.gpr[29]; }
+
 void reg(psprecomp::Runtime &rt, const char *library, std::uint32_t nid, const char *name, Hle function) {
     rt.register_hle(library, nid, [function, name](psprecomp::Runtime &r, psprecomp::AllegrexContext &ctx) {
         State &s = state();
         std::unique_lock lock(s.mutex);
         pump(s);
+        s.parked = false;
+        const std::uint64_t key = wait_key(ctx);
         function(r, ctx, s);
+        if (s.parked) return;  // this thread sleeps; the call runs again when it wakes
+        s.waits.erase(key);    // answered: success, error or timeout
         if (trace())
-            std::cerr << "[adhoc] " << name << "(" << psprecomp::hex32(ctx.gpr[4]) << ", " << psprecomp::hex32(ctx.gpr[5])
+            std::cerr << tag() << name << "(" << psprecomp::hex32(ctx.gpr[4]) << ", " << psprecomp::hex32(ctx.gpr[5])
                       << ", " << psprecomp::hex32(ctx.gpr[6]) << ", " << psprecomp::hex32(ctx.gpr[7]) << ") -> "
                       << psprecomp::hex32(ctx.gpr[2]) << "\n";
         deliver(r, ctx, s, lock);
@@ -655,6 +933,39 @@ void reg(psprecomp::Runtime &rt, const char *library, std::uint32_t nid, const c
 }
 
 void ok(psprecomp::AllegrexContext &ctx) { ctx.set_gpr(2, 0u); }
+
+// A call that would wait on the PSP and has no answer yet. Without waiting
+// (`nonblocking`) it says so at once; else the thread sleeps a moment and makes
+// the call again, until `timeout_us` (0: forever) has passed, then times out.
+void not_yet(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx, State &s, std::uint32_t timeout_us, bool nonblocking) {
+    if (nonblocking) return ctx.set_gpr(2, kErrorWouldBlock);
+    const std::uint64_t key = wait_key(ctx);
+    // The real clock: packets take real time, also when the game runs faster
+    // than real time (tests without the frame limit).
+    const auto now = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count());
+    const auto [it, first] = s.waits.try_emplace(key, now);
+    if (timeout_us != 0u && now - it->second >= timeout_us) {
+        s.waits.erase(it);
+        return ctx.set_gpr(2, kErrorTimeout);
+    }
+    if (wait_and_call_again(rt, ctx, 2000u)) {
+        s.parked = true;
+        return;
+    }
+    s.waits.erase(it);
+    ctx.set_gpr(2, kErrorWouldBlock);
+}
+
+// The call got its answer (the HLE wrapper forgets its wait anyway).
+void done_waiting(psprecomp::AllegrexContext &ctx, State &s) { s.waits.erase(wait_key(ctx)); }
+
+bool port_taken(const State &s, std::uint16_t port, bool listening) {
+    for (const auto &[id, socket] : s.ptp)
+        if (socket.port == port && socket.listening == listening && (listening || socket.step != PtpSocket::Step::Gone))
+            return true;
+    return false;
+}
 
 }  // namespace
 
@@ -816,34 +1127,247 @@ void adhoc_install(psprecomp::Runtime &rt) {
         });
     reg(rt, "sceNetAdhocMatching", 0x2A2A1E07u, "sceNetAdhocMatchingInit", [](auto &, auto &ctx, auto &) { ok(ctx); });
     reg(rt, "sceNetAdhocMatching", 0x7945ECDAu, "sceNetAdhocMatchingTerm", [](auto &, auto &ctx, auto &) { ok(ctx); });
-    // Not done yet (Rengoku II's Purgatorium Mode with a partner): ad hoc TCP (PTP)
-    // and game mode. They fail as "not available", and say so once each.
-    static constexpr struct { const char *library; std::uint32_t nid; const char *name; } kNotYet[]{
-        {"sceNetAdhoc", 0x877F6D66u, "sceNetAdhocPtpOpen"},
-        {"sceNetAdhoc", 0xFC6FC07Bu, "sceNetAdhocPtpConnect"},
-        {"sceNetAdhoc", 0xE08BDAC1u, "sceNetAdhocPtpListen"},
-        {"sceNetAdhoc", 0x9DF81198u, "sceNetAdhocPtpAccept"},
-        {"sceNetAdhoc", 0x4DA4C788u, "sceNetAdhocPtpSend"},
-        {"sceNetAdhoc", 0x8BEA2B3Eu, "sceNetAdhocPtpRecv"},
-        {"sceNetAdhoc", 0x9AC2EEACu, "sceNetAdhocPtpFlush"},
-        {"sceNetAdhoc", 0x157E6225u, "sceNetAdhocPtpClose"},
-        {"sceNetAdhoc", 0x7F75C338u, "sceNetAdhocGameModeCreateMaster"},
-        {"sceNetAdhoc", 0x3278AB0Cu, "sceNetAdhocGameModeCreateReplica"},
-        {"sceNetAdhoc", 0x98C204C8u, "sceNetAdhocGameModeUpdateMaster"},
-        {"sceNetAdhoc", 0xFA324B4Eu, "sceNetAdhocGameModeUpdateReplica"},
-        {"sceNetAdhocctl", 0xA5C055CEu, "sceNetAdhocctlCreateEnterGameMode"},
-        {"sceNetAdhocctl", 0x1FF89745u, "sceNetAdhocctlJoinEnterGameMode"},
-        {"sceNetAdhocctl", 0xCF8E084Du, "sceNetAdhocctlExitGameMode"},
-        {"sceNetAdhocctl", 0x5A014CE0u, "sceNetAdhocctlGetGameModeInfo"},
-    };
-    for (const auto &call : kNotYet) {
-        const char *name = call.name;
-        rt.register_hle(call.library, call.nid, [name](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) {
-            static std::set<std::string> told;
-            if (told.insert(name).second) std::cerr << "[adhoc] " << name << " is not done yet\n";
-            ctx.set_gpr(2, 0x80410709u);  // ad hoc: not available
+    // --- ad hoc TCP (PTP): Rengoku II's Purgatorium Mode talks over it ---------------------------------
+    // sceNetAdhocPtpListen(srcmac*, srcport, bufsize, rexmt_int, rexmt_cnt, backlog, flag) -> id
+    reg(rt, "sceNetAdhoc", 0xE08BDAC1u, "sceNetAdhocPtpListen",
+        [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx, State &s) {
+            const auto port = static_cast<std::uint16_t>(ctx.gpr[5]);
+            if (port == 0u) return ctx.set_gpr(2, kErrorInvalidArgument);
+            if (port_taken(s, port, true)) return ctx.set_gpr(2, kErrorPortInUse);
+            const std::uint32_t id = s.next_socket++;
+            PtpSocket &socket = s.ptp[id];
+            socket.listening = true;
+            socket.port = port;
+            socket.backlog_max = std::clamp<std::uint32_t>(ctx.gpr[9], 1u, 16u);
+            ctx.set_gpr(2, id);
         });
-    }
+    // sceNetAdhocPtpAccept(id, mac*, port*, timeout, flag) -> the new connection's id
+    reg(rt, "sceNetAdhoc", 0x9DF81198u, "sceNetAdhocPtpAccept",
+        [](psprecomp::Runtime &r, psprecomp::AllegrexContext &ctx, State &s) {
+            const auto found = s.ptp.find(ctx.gpr[4]);
+            if (found == s.ptp.end() || !found->second.listening) return ctx.set_gpr(2, kErrorInvalidSocket);
+            if (found->second.backlog.empty()) return not_yet(r, ctx, s, ctx.gpr[7], ctx.gpr[8] != 0u);
+            done_waiting(ctx, s);
+            const std::uint32_t id = found->second.backlog.front();
+            found->second.backlog.pop_front();
+            const auto made = s.ptp.find(id);
+            if (made == s.ptp.end()) return ctx.set_gpr(2, kErrorDisconnected);
+            write_mac(r.memory(), ctx.gpr[5], made->second.remote);
+            if (ctx.gpr[6] != 0u) r.memory().store16(ctx.gpr[6], made->second.remote_port);
+            if (trace()) std::cerr << tag() << "PTP: accepted " << mac_text(made->second.remote) << " port " << made->second.remote_port << "\n";
+            ctx.set_gpr(2, id);
+        });
+    // sceNetAdhocPtpOpen(srcmac*, srcport, destmac*, destport, bufsize, rexmt_int, rexmt_cnt, flag) -> id
+    reg(rt, "sceNetAdhoc", 0x877F6D66u, "sceNetAdhocPtpOpen",
+        [](psprecomp::Runtime &r, psprecomp::AllegrexContext &ctx, State &s) {
+            auto port = static_cast<std::uint16_t>(ctx.gpr[5]);
+            if (port == 0u)
+                do port = s.next_ephemeral_port++ ; while (port_taken(s, port, false) || port < 0xC000u);
+            const std::uint32_t id = s.next_socket++;
+            PtpSocket &socket = s.ptp[id];
+            socket.port = port;
+            socket.remote = read_mac(r.memory(), ctx.gpr[6]);
+            socket.remote_port = static_cast<std::uint16_t>(ctx.gpr[7]);
+            ctx.set_gpr(2, id);
+        });
+    // sceNetAdhocPtpConnect(id, timeout, flag)
+    reg(rt, "sceNetAdhoc", 0xFC6FC07Bu, "sceNetAdhocPtpConnect",
+        [](psprecomp::Runtime &r, psprecomp::AllegrexContext &ctx, State &s) {
+            const auto found = s.ptp.find(ctx.gpr[4]);
+            if (found == s.ptp.end() || found->second.listening) return ctx.set_gpr(2, kErrorInvalidSocket);
+            PtpSocket &socket = found->second;
+            switch (socket.step) {
+            case PtpSocket::Step::Open: done_waiting(ctx, s); return ok(ctx);
+            case PtpSocket::Step::Refused: done_waiting(ctx, s); socket.step = PtpSocket::Step::Closed; return ctx.set_gpr(2, kErrorConnectionRefused);
+            case PtpSocket::Step::Gone: done_waiting(ctx, s); return ctx.set_gpr(2, kErrorDisconnected);
+            case PtpSocket::Step::Closed:
+                socket.step = PtpSocket::Step::Connecting;
+                if (trace()) std::cerr << tag() << "PTP: connecting to " << mac_text(socket.remote) << " port " << socket.remote_port << "\n";
+                send_ptp(s, socket, kPtpConnect);
+                socket.last_send = Clock::now();
+                [[fallthrough]];
+            case PtpSocket::Step::Connecting: return not_yet(r, ctx, s, ctx.gpr[5], ctx.gpr[6] != 0u);
+            }
+        });
+    // sceNetAdhocPtpSend(id, data*, length*, timeout, flag): queued and sent at once.
+    reg(rt, "sceNetAdhoc", 0x4DA4C788u, "sceNetAdhocPtpSend",
+        [](psprecomp::Runtime &r, psprecomp::AllegrexContext &ctx, State &s) {
+            const auto found = s.ptp.find(ctx.gpr[4]);
+            if (found == s.ptp.end() || found->second.listening) return ctx.set_gpr(2, kErrorInvalidSocket);
+            PtpSocket &socket = found->second;
+            if (socket.step == PtpSocket::Step::Gone) return ctx.set_gpr(2, kErrorDisconnected);
+            if (socket.step != PtpSocket::Step::Open) return ctx.set_gpr(2, kErrorNotConnected);
+            if (ctx.gpr[6] == 0u) return ctx.set_gpr(2, kErrorInvalidArgument);
+            const std::uint32_t length = r.memory().load32(ctx.gpr[6]);
+            for (std::uint32_t at = 0u; at < length; at += 1024u) {
+                std::vector<std::uint8_t> data(std::min<std::uint32_t>(1024u, length - at));
+                r.memory().copy_out(ctx.gpr[5] + at, std::span(data.data(), data.size()));
+                const std::uint32_t seq = socket.next_seq++;
+                send_ptp(s, socket, kPtpData, seq, 0u, &data);
+                socket.unacked.emplace_back(seq, std::move(data));
+            }
+            socket.last_send = Clock::now();
+            ++s.sent;
+            ok(ctx);
+        });
+    // sceNetAdhocPtpRecv(id, buffer*, length*, timeout, flag)
+    reg(rt, "sceNetAdhoc", 0x8BEA2B3Eu, "sceNetAdhocPtpRecv",
+        [](psprecomp::Runtime &r, psprecomp::AllegrexContext &ctx, State &s) {
+            const auto found = s.ptp.find(ctx.gpr[4]);
+            if (found == s.ptp.end() || found->second.listening) return ctx.set_gpr(2, kErrorInvalidSocket);
+            PtpSocket &socket = found->second;
+            if (ctx.gpr[6] == 0u) return ctx.set_gpr(2, kErrorInvalidArgument);
+            if (socket.incoming.empty()) {
+                if (socket.step == PtpSocket::Step::Gone) { done_waiting(ctx, s); return ctx.set_gpr(2, kErrorDisconnected); }
+                if (socket.step != PtpSocket::Step::Open) return ctx.set_gpr(2, kErrorNotConnected);
+                return not_yet(r, ctx, s, ctx.gpr[7], ctx.gpr[8] != 0u);
+            }
+            done_waiting(ctx, s);
+            const std::uint32_t room = r.memory().load32(ctx.gpr[6]);
+            const std::uint32_t n = std::min<std::uint32_t>(room, static_cast<std::uint32_t>(socket.incoming.size()));
+            std::vector<std::uint8_t> data(socket.incoming.begin(), socket.incoming.begin() + n);
+            socket.incoming.erase(socket.incoming.begin(), socket.incoming.begin() + n);
+            if (n != 0u) r.memory().copy_in(ctx.gpr[5], std::span(data.data(), n));
+            r.memory().store32(ctx.gpr[6], n);
+            ++s.received;
+            ok(ctx);
+        });
+    // sceNetAdhocPtpFlush(id, timeout, flag): everything is sent as soon as it is given.
+    reg(rt, "sceNetAdhoc", 0x9AC2EEACu, "sceNetAdhocPtpFlush",
+        [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx, State &s) {
+            const auto found = s.ptp.find(ctx.gpr[4]);
+            if (found == s.ptp.end()) return ctx.set_gpr(2, kErrorInvalidSocket);
+            if (found->second.step == PtpSocket::Step::Gone) return ctx.set_gpr(2, kErrorDisconnected);
+            ok(ctx);
+        });
+    // sceNetAdhocPtpClose(id, flag)
+    reg(rt, "sceNetAdhoc", 0x157E6225u, "sceNetAdhocPtpClose",
+        [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx, State &s) {
+            const auto found = s.ptp.find(ctx.gpr[4]);
+            if (found == s.ptp.end()) return ctx.set_gpr(2, kErrorInvalidSocket);
+            if (!found->second.listening && found->second.step == PtpSocket::Step::Open) send_ptp(s, found->second, kPtpClose);
+            const std::deque<std::uint32_t> waiting = found->second.backlog;
+            s.ptp.erase(found);
+            for (const std::uint32_t id : waiting) {  // a listener takes its unaccepted connections along
+                if (const auto it = s.ptp.find(id); it != s.ptp.end()) {
+                    if (it->second.step == PtpSocket::Step::Open) send_ptp(s, it->second, kPtpClose);
+                    s.ptp.erase(it);
+                }
+            }
+            ok(ctx);
+        });
+
+    // --- game mode ------------------------------------------------------------------------------------
+    // sceNetAdhocctlCreateEnterGameMode(group*, type, count, macs*, timeout, flag): this game leads.
+    reg(rt, "sceNetAdhocctl", 0xA5C055CEu, "sceNetAdhocctlCreateEnterGameMode",
+        [](psprecomp::Runtime &r, psprecomp::AllegrexContext &ctx, State &s) {
+            s.group = {};
+            for (std::size_t i = 0; i < s.group.size() && ctx.gpr[4] != 0u; ++i)
+                s.group[i] = static_cast<char>(r.memory().load8(ctx.gpr[4] + static_cast<std::uint32_t>(i)));
+            s.members.clear();
+            const std::uint32_t count = std::min<std::uint32_t>(ctx.gpr[6], 16u);
+            for (std::uint32_t i = 0; i < count; ++i) s.members.push_back(read_mac(r.memory(), ctx.gpr[7] + i * 6u));
+            if (std::find(s.members.begin(), s.members.end(), s.mac) == s.members.end()) s.members.insert(s.members.begin(), s.mac);
+            s.game_mode = s.game_mode_master = s.connected = true;
+            s.game_mode_ready = false;
+            s.game_mode_host = s.mac;
+            s.game_data.clear();
+            std::cerr << "[adhoc] game mode: leading " << s.members.size() << " players\n";
+            send_beacon(s);
+            send_game_members(s);
+            ok(ctx);
+        });
+    // sceNetAdhocctlJoinEnterGameMode(group*, hostmac*, timeout, flag)
+    reg(rt, "sceNetAdhocctl", 0x1FF89745u, "sceNetAdhocctlJoinEnterGameMode",
+        [](psprecomp::Runtime &r, psprecomp::AllegrexContext &ctx, State &s) {
+            s.group = {};
+            for (std::size_t i = 0; i < s.group.size() && ctx.gpr[4] != 0u; ++i)
+                s.group[i] = static_cast<char>(r.memory().load8(ctx.gpr[4] + static_cast<std::uint32_t>(i)));
+            s.game_mode_host = read_mac(r.memory(), ctx.gpr[5]);
+            s.members.clear();  // the leader sends the list
+            s.game_mode = s.connected = true;
+            s.game_mode_master = s.game_mode_ready = false;
+            s.game_data.clear();
+            std::cerr << "[adhoc] game mode: joining " << mac_text(s.game_mode_host) << "\n";
+            send_beacon(s);
+            ok(ctx);
+        });
+    reg(rt, "sceNetAdhocctl", 0xCF8E084Du, "sceNetAdhocctlExitGameMode",
+        [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx, State &s) {
+            if (s.game_mode) s.events.push_back({kEventDisconnect, 0u});
+            s.game_mode = s.game_mode_master = s.game_mode_ready = s.connected = false;
+            s.members.clear();
+            s.replicas.clear();
+            s.game_data.clear();
+            s.master_data = s.master_size = 0u;
+            send_beacon(s);
+            ok(ctx);
+        });
+    // sceNetAdhocctlGetGameModeInfo(info*): {count, macs[16]}
+    reg(rt, "sceNetAdhocctl", 0x5A014CE0u, "sceNetAdhocctlGetGameModeInfo",
+        [](psprecomp::Runtime &r, psprecomp::AllegrexContext &ctx, State &s) {
+            if (ctx.gpr[4] == 0u) return ctx.set_gpr(2, 0x80410B12u);
+            if (!s.game_mode) return ctx.set_gpr(2, 0x80410B10u);  // not in game mode
+            r.memory().store32(ctx.gpr[4], static_cast<std::uint32_t>(s.members.size()));
+            for (std::size_t i = 0; i < s.members.size(); ++i) write_mac(r.memory(), ctx.gpr[4] + 4u + static_cast<std::uint32_t>(i) * 6u, s.members[i]);
+            ok(ctx);
+        });
+    // sceNetAdhocGameModeCreateMaster(data*, size)
+    reg(rt, "sceNetAdhoc", 0x7F75C338u, "sceNetAdhocGameModeCreateMaster",
+        [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx, State &s) {
+            if (!s.game_mode) return ctx.set_gpr(2, kErrorNotInGameMode);
+            s.master_data = ctx.gpr[4];
+            s.master_size = std::min<std::uint32_t>(ctx.gpr[5], 60000u);
+            ok(ctx);
+        });
+    // sceNetAdhocGameModeCreateReplica(mac*, data*, size) -> id
+    reg(rt, "sceNetAdhoc", 0x3278AB0Cu, "sceNetAdhocGameModeCreateReplica",
+        [](psprecomp::Runtime &r, psprecomp::AllegrexContext &ctx, State &s) {
+            if (!s.game_mode) return ctx.set_gpr(2, kErrorNotInGameMode);
+            const std::uint32_t id = s.next_replica++;
+            s.replicas[id] = {read_mac(r.memory(), ctx.gpr[4]), ctx.gpr[5], ctx.gpr[6]};
+            ctx.set_gpr(2, id);
+        });
+    // sceNetAdhocGameModeUpdateMaster(): the master block goes to everyone.
+    reg(rt, "sceNetAdhoc", 0x98C204C8u, "sceNetAdhocGameModeUpdateMaster",
+        [](psprecomp::Runtime &r, psprecomp::AllegrexContext &ctx, State &s) {
+            if (!s.game_mode || s.master_data == 0u) return ctx.set_gpr(2, kErrorNotInGameMode);
+            std::vector<std::uint8_t> bytes(sizeof(Datagram) + s.master_size);
+            Datagram datagram{};
+            datagram.header = {kMagic, kVersion, kTypeGameData};
+            datagram.source = s.mac;
+            datagram.destination.fill(0xFFu);
+            std::memcpy(bytes.data(), &datagram, sizeof datagram);
+            if (s.master_size != 0u) r.memory().copy_out(s.master_data, std::span(bytes.data() + sizeof datagram, s.master_size));
+            send_out(s, bytes.data(), bytes.size());
+            ++s.sent;
+            ok(ctx);
+        });
+    // sceNetAdhocGameModeUpdateReplica(id, info*): the latest copy of that game's block.
+    reg(rt, "sceNetAdhoc", 0xFA324B4Eu, "sceNetAdhocGameModeUpdateReplica",
+        [](psprecomp::Runtime &r, psprecomp::AllegrexContext &ctx, State &s) {
+            const auto found = s.replicas.find(ctx.gpr[4]);
+            if (found == s.replicas.end()) return ctx.set_gpr(2, kErrorInvalidSocket);
+            const Replica &replica = found->second;
+            bool updated = false;
+            if (const auto data = s.game_data.find(mac_key(replica.mac)); data != s.game_data.end() && data->second.second) {
+                const std::uint32_t n = std::min<std::uint32_t>(replica.size, static_cast<std::uint32_t>(data->second.first.size()));
+                if (n != 0u) r.memory().copy_in(replica.data, std::span(data->second.first.data(), n));
+                data->second.second = false;
+                updated = true;
+                ++s.received;
+            }
+            // info: {length, updated, timestamp (u64)}
+            if (ctx.gpr[5] != 0u && r.memory().load32(ctx.gpr[5]) >= 16u) {
+                r.memory().store32(ctx.gpr[5] + 4u, updated ? 1u : 0u);
+                if (updated) {
+                    const std::uint64_t now = game_time_us();
+                    r.memory().store32(ctx.gpr[5] + 8u, static_cast<std::uint32_t>(now));
+                    r.memory().store32(ctx.gpr[5] + 12u, static_cast<std::uint32_t>(now >> 32u));
+                }
+            }
+            ok(ctx);
+        });
     reg(rt, "sceNetAdhocctl", 0x08FFF7A0u, "sceNetAdhocctlScan",
         [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx, State &s) {
             s.scanning = true;
@@ -1177,3 +1701,5 @@ void adhoc_set(AdhocMode mode, const std::string &target, bool online, std::uint
 }
 
 }  // namespace spongebob
+
+namespace spongebob { namespace { int adhoc_seat_number() { return adhoc_seat(); } } }

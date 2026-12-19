@@ -3175,5 +3175,29 @@ void spongebob_profile_tick(psprecomp::Runtime &rt) {
 // Frames presented so far, for debugging aids outside this file.
 std::uint64_t presented_frame_count() noexcept { return frame_present_count; }
 
+// The game's clock (microseconds since it started), for timeouts outside this file.
+std::uint64_t game_time_us() noexcept { return virtual_time_us; }
+
+// A call that waits on the PSP (the ad hoc network's accept, receive...): park
+// this thread for `wait_us` and, when it wakes, make the same call again (it
+// resumes at the import stub, `ctx.pc` here, not after it), until the call has
+// an answer. Other threads run meanwhile, as on the PSP. False when it cannot
+// wait (inside a host call): answer at once.
+bool wait_and_call_again(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx, std::uint64_t wait_us) {
+    if (g_host_call_active) return false;
+    const auto it = thread_table.threads.find(thread_table.current_uid);
+    if (it == thread_table.threads.end()) return false;
+    ThreadRecord &record = it->second;
+    record.context = ctx;  // ctx.pc: the import stub
+    record.state = ThreadState::Waiting;
+    record.wake_at_us = virtual_time_us + wait_us;
+    // Switched away, even if this same thread is the next to run: the import
+    // wrapper must see a thread switch, or it sends the thread on to the
+    // return address instead of letting it make the call again.
+    psprecomp::set_runtime_thread_identity(-1, "");
+    (void)activate_next_thread(rt, ctx);
+    return true;
+}
+
 } // namespace spongebob
 
