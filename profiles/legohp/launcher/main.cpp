@@ -5,6 +5,7 @@
 #include "archive.hpp"
 #include "catalog.hpp"
 #include "collection.hpp"
+#include "fib.hpp"
 #include "media.hpp"
 #include "history.hpp"
 #include "models.hpp"
@@ -95,76 +96,32 @@ bool write_bytes(const fs::path &file, const std::uint8_t *data, std::size_t siz
 }
 
 // --extract: the game's pictures as PNG, its music (.at3, ATRAC3plus in WAV) and its movies (.pmf, PSMF) as they are.
+std::vector<MusicTrack> loose_music(const fs::path &folder);
+
 void extract_everything(const Locations &where, const fs::path &out, Progress &progress) {
-    GameArchive archive(where.game() / "PSP_GAME" / "USRDIR");
-    for (const MovieFolder &folder : find_movies(archive))
-        for (const MovieFile &movie : folder.movies)
-            if (const ArchiveEntry *entry = archive.find(movie.number)) {
-                const std::vector<std::uint8_t> bytes = archive.read(*entry);
-                write_bytes(out / "movies" / file_stem(folder.title) / (file_stem(movie.title) + ".pmf"), bytes.data(), bytes.size());
-            }
-    for (const MusicTrack &track : find_music(archive))
-        if (const ArchiveEntry *entry = archive.find(track.number)) {
-            const std::vector<std::uint8_t> bytes = archive.read(*entry);
-            write_bytes(out / "music" / (file_stem(track.title) + ".at3"), bytes.data(), bytes.size());
-        }
-    progress.say("Looking for pictures...");
-    TextureLibrary textures(archive);
-    while (!textures.ready()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    std::size_t saved = 0u;
-    static const char *kFolders[] = {"screens", "scenes", "models", "other"};
-    for (const TextureEntry &entry : textures.entries()) {
-        const std::optional<Image> picture = textures.decode(entry);
-        if (!picture) continue;
-        const std::vector<std::uint8_t> png = encode_png(*picture);
-        if (write_bytes(out / "textures" / kFolders[static_cast<int>(entry.group)] / (file_stem(entry.name) + ".png"), png.data(), png.size()))
-            ++saved;
+    const fs::path usrdir = where.game() / "PSP_GAME" / "USRDIR";
+    std::size_t tracks = 0u;
+    for (const MusicTrack &track : loose_music(usrdir / "music")) {
+        std::error_code ignored;
+        fs::create_directories(out / "music", ignored);
+        if (fs::copy_file(track.file, out / "music" / (file_stem(track.title) + ".at3"), fs::copy_options::overwrite_existing, ignored)) ++tracks;
     }
-    // The sound effects, as WAV.
-    std::size_t effects = 0u;
-    for (const SoundEntry &sound : find_sounds(archive, {}))
-        if (const ArchiveEntry *entry = archive.find(sound.number)) {
-            const std::vector<std::uint8_t> bytes = archive.read(*entry, sound.offset, sound.size);
-            if (const std::optional<Sound> decoded = decode_vag(bytes.data(), bytes.size())) {
-                const std::vector<std::uint8_t> wave = wave_file(*decoded);
-                effects += write_bytes(out / "sounds" / (file_stem(sound.name) + ".wav"), wave.data(), wave.size()) ? 1u : 0u;
-            }
-        }
-    // The text, a file per book.
-    for (const TextBook &book : read_texts(archive)) {
-        std::string text = book.title + "\n" + book.about + "\n\n";
-        for (const TextLine &line : book.lines) {
-            text += "[" + std::to_string(line.record) + "]\n";
-            for (int l = 0; l < kLanguages; ++l)
-                if (!line.text[l].empty()) text += std::string(kLanguageNames[l]) + ": " + plain_text(line.text[l]) + "\n";
-            text += "\n";
-        }
-        write_bytes(out / "text" / (file_stem(book.title) + ".txt"), reinterpret_cast<const std::uint8_t *>(text.data()), text.size());
-    }
-    // The models and levels, for Blender.
+    // The models, for Blender.
+    FibArchive archive(usrdir);
     progress.say("Looking for models...");
     ModelLibrary models(archive);
     while (!models.ready()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
     std::size_t exported = 0u, listed = 0u;
-    std::set<fs::path> used;
     for (const ModelEntry &entry : models.entries()) {
-        if (entry.label.empty()) continue;  // a level's shadow: goes with its level
         ++listed;
         std::string error;
-        const bool level = entry.group == ModelGroup::Levels;
-        const std::optional<Model> model = level ? models.load_level(entry, error) : models.load(entry, error);
+        const std::optional<Model> model = models.load(entry, error);
         if (!model) continue;
-        const fs::path folder = out / "models" / file_stem(group_name(entry.group));
-        fs::path file = folder / (file_stem(entry.name.empty() ? entry.label : entry.name) + ".glb");
-        for (int copy = 2; used.contains(file); ++copy)
-            file = folder / (file_stem(entry.name.empty() ? entry.label : entry.name) + " (" + std::to_string(copy) + ").glb");
-        used.insert(file);
+        const fs::path file = out / "models" / file_stem(group_name(entry.group)) / (file_stem(entry.name) + ".glb");
         exported += export_glb(*model, 0u, file).empty() ? 1u : 0u;
         progress.say("Models: " + std::to_string(exported) + " of " + std::to_string(listed));
     }
-    progress.say("Saved " + std::to_string(saved) + " of " + std::to_string(textures.entries().size()) + " pictures, " +
-                 std::to_string(exported) + " models and levels, " + std::to_string(effects) +
-                 " sound effects, the text, the music and the movies in " + out.string());
+    progress.say("Saved " + std::to_string(exported) + " models and " + std::to_string(tracks) + " pieces of music in " + out.string());
 }
 
 int terminal(const Locations &where, int argc, char **argv) {
@@ -637,6 +594,7 @@ private:
     bool open_eboot_help_{};
     // The game's archive (archive.hpp), read by the media job.
     std::unique_ptr<GameArchive> archive_;
+    std::unique_ptr<FibArchive> fib_;  // LEGO Harry Potter's archive: the models
     // The music to choose from, and the one picked.
     std::vector<MusicTrack> tracks_;
     std::size_t track_{};
@@ -985,11 +943,16 @@ void Window::load_media() {
             archive_ = std::make_unique<GameArchive>(folder / "USRDIR");
             movies_ = find_movies(*archive_);
             tracks_ = find_music(*archive_);
+        } catch (const std::exception &) {
+            // Not Rengoku II's archive: LEGO Harry Potter's below.
+        }
+        try {
+            fib_ = std::make_unique<FibArchive>(folder / "USRDIR");
         } catch (const std::exception &e) {
             std::cerr << "[media] " << e.what() << std::endl;
         }
         if (tracks_.empty()) tracks_ = loose_music(folder / "USRDIR" / "music");
-        if (fs::exists(folder / "SND0.AT3")) tracks_.insert(tracks_.begin(), MusicTrack{-1, "PSP menu theme", ""});
+        if (fs::exists(folder / "SND0.AT3")) tracks_.insert(tracks_.begin(), MusicTrack{-1, "PSP menu theme", "", {}});
         track_ = 0u;
         for (std::size_t i = 0u; i < tracks_.size(); ++i)  // the game's title theme, unless another was picked
             if (tracks_[i].code == "hp_title") track_ = i;
@@ -1605,7 +1568,7 @@ void Window::museum_page() {
     const bool disc = archive_ != nullptr;
     const Room rooms[] = {
         {"History", "The story of LEGO Harry Potter: Years 1-4: two studios, four years at Hogwarts, and the PSP version the remaster left behind.", &history_open_, true},
-        {"Models", "Every 3D model and level: the robots' parts, the bosses, the items and the tower's floors, to turn around and export for Blender.", &models_open_, disc},
+        {"Models", "Every 3D model in the game: characters, creatures, props and pickups, to turn around and export for Blender.", &models_open_, fib_ != nullptr},
         {"Sounds", "A sound test: the game's music and every sound effect, to hear and save.", &sounds_open_, disc},
         {"Text", "Every line of text in five languages: the dialogue, the tutorial, the parts, the manual and the story's scripts.", &texts_open_, disc},
         {"Textures", "Every picture: menus, screens, fonts, the levels' and the models' textures. Save them as PNG.", &textures_open_, disc},
@@ -1731,7 +1694,7 @@ void Window::animation_controls() {
 // The models and levels: a list on the left, the picked one on the right
 // (drag to turn it, right-drag to move it, wheel to zoom).
 void Window::model_viewer() {
-    if (models_ == nullptr && archive_ != nullptr) models_ = std::make_unique<ModelLibrary>(*archive_);
+    if (models_ == nullptr && fib_ != nullptr) models_ = std::make_unique<ModelLibrary>(*fib_);
     if (models_ == nullptr) {  // the archive is still being read, or is missing
         if (media_loaded_) models_open_ = false;
         else background();
@@ -1759,7 +1722,10 @@ void Window::model_viewer() {
             models_tab();
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem("Levels", nullptr, open_levels_tab_ ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None)) {
+        // The levels (.blvl) are not read yet: no tab until there is one.
+        const bool any_level = std::any_of(models_->entries().begin(), models_->entries().end(),
+                                           [](const ModelEntry &entry) { return entry.group == ModelGroup::Levels; });
+        if (any_level && ImGui::BeginTabItem("Levels", nullptr, open_levels_tab_ ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None)) {
             if (!levels_tab_) model_dirty_ = true;
             levels_tab_ = true;
             levels_tab();
@@ -1781,11 +1747,11 @@ void Window::models_tab() {
     } else {
         ImGui::SetNextItemWidth(-1);
         ImGui::InputTextWithHint("##filter", "Search", model_filter_, sizeof(model_filter_));
-        static const ModelGroup kGroups[] = {ModelGroup::Robots, ModelGroup::Bosses, ModelGroup::Items, ModelGroup::LevelPieces, ModelGroup::Other};
+        static const ModelGroup kGroups[] = {ModelGroup::Characters, ModelGroup::Props, ModelGroup::Pickups, ModelGroup::Other};
         ImGui::SetNextItemWidth(-1);
         if (ImGui::BeginCombo("##group", model_group_ < 0 ? "Every kind" : group_name(kGroups[model_group_]))) {
             if (ImGui::Selectable("Every kind", model_group_ < 0)) model_group_ = -1;
-            for (int g = 0; g < 5; ++g)
+            for (int g = 0; g < 4; ++g)
                 if (ImGui::Selectable(group_name(kGroups[g]), g == model_group_)) model_group_ = g;
             ImGui::EndCombo();
         }
@@ -1817,9 +1783,7 @@ void Window::models_tab() {
                 std::snprintf(label, sizeof label, "%s##%zu", entry.label.c_str(), shown[i]);
                 if (ImGui::Selectable(label, shown[i] == model_index_)) chosen = shown[i];
                 if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("%s\n%s, archive file %d%s%s", entry.name.c_str(), group_name(entry.group), entry.number,
-                                      entry.packed ? ", packed" : "",
-                                      entry.copies > 1 ? (", " + std::to_string(entry.copies) + " copies").c_str() : "");
+                    ImGui::SetTooltip("models/%s/%s.bfnmdl\n%s", entry.name.c_str(), entry.name.c_str(), group_name(entry.group));
             }
         if (!shown.empty() && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::IsAnyItemActive()) {
             const auto at = std::find(shown.begin(), shown.end(), model_index_);
@@ -1915,7 +1879,7 @@ void Window::levels_tab() {
             char label[160];
             std::snprintf(label, sizeof label, "%s##%zu", level.label.c_str(), i);
             if (ImGui::Selectable(label, i == level_index_)) show_level(i);
-            ImGui::SetItemTooltip("%s\nScene file %d%s", level.name.c_str(), level.number, level.shadow >= 0 ? ", with its shadow" : "");
+            ImGui::SetItemTooltip("%s", level.name.c_str());
         }
     }
     ImGui::EndChild();

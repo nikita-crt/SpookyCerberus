@@ -1,249 +1,91 @@
 #include "models.hpp"
 
-#include "lz.hpp"
+#include "fnmdl.hpp"
 #include "textures.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <fstream>
 #include <map>
 #include <string_view>
 #include <tuple>
+#include <unordered_set>
 
 namespace spookycerberus {
 namespace {
 
-constexpr std::string_view kGmoMagic{"OMG.00.1PSP", 11};
-
-std::uint32_t u32(const std::uint8_t *p) { return p[0] | (p[1] << 8u) | (p[2] << 16u) | (std::uint32_t{p[3]} << 24u); }
-
 bool starts(const std::string &text, const char *prefix) { return text.rfind(prefix, 0) == 0; }
 
-// A loose GMO's size: its header and its file block.
-std::size_t loose_size(const std::uint8_t *data, std::size_t room) {
-    if (room < 24u) return 0u;
-    const std::size_t size = 16u + u32(data + 20);
-    return size <= room ? size : 0u;
-}
-
-// A robot part's name, "ch00_00B" -> "ch00_00 body".
-std::string robot_label(const std::string &name) {
-    static const std::pair<const char *, const char *> kParts[] = {
-        {"AL", "left arm"}, {"AR", "right arm"}, {"B", "body"}, {"H", "head"}, {"L", "legs"}};
-    const std::size_t cut = name.find_last_of("0123456789");
-    if (cut == std::string::npos || cut + 1u >= name.size()) return name;
-    const std::string base = name.substr(0, cut + 1u), part = name.substr(cut + 1u);
-    for (const auto &[code, words] : kParts)
-        if (part == code) return base + " " + words;
-    return name;
-}
-
-// A level's name, "R2_F3_map02" -> "Floor 3, area 02".
-std::string level_label(const std::string &name) {
-    if (name.size() >= 6u && starts(name, "R2_F") && name[4] >= '0' && name[4] <= '9' && name[5] == '_') {
-        const std::string rest = name.substr(6);
-        const std::string floor = std::string("Floor ") + name[4];
-        if (starts(rest, "map")) return floor + ", area " + rest.substr(3);
-        if (rest == "boss") return floor + ", boss room";
-    }
-    if (starts(name, "R2_Fight_map")) return "Versus arena " + name.substr(12);
-    return name;
-}
-
-bool is_level_name(const std::string &name) {
-    return name.find("map") != std::string::npos || name.find("boss") != std::string::npos || starts(name, "heaven") ||
-           starts(name, "ending") || starts(name, "BTL_") || starts(name, "R2_");
-}
-
-// Joins `extra` onto `model`, its batches in `group`.
-void merge(Model &model, Model &&extra, int group) {
-    const auto vertex_base = static_cast<std::uint32_t>(model.vertices.size());
-    const auto bind_base = static_cast<std::uint16_t>(model.binds.size());
-    const int texture_base = static_cast<int>(model.textures.size());
-    const int bone_base = static_cast<int>(model.bones.size());
-    for (Model::Bone bone : extra.bones) {
-        if (bone.parent >= 0) bone.parent += bone_base;
-        model.bones.push_back(std::move(bone));
-    }
-    for (Model::Bind bind : extra.binds) {
-        if (bind.bone >= 0) bind.bone += bone_base;
-        model.binds.push_back(bind);
-    }
-    for (Model::Skin skin : extra.skin) {
-        for (std::uint16_t &b : skin.bind) b = static_cast<std::uint16_t>(b + bind_base);
-        model.skin.push_back(skin);
-    }
-    model.vertices.insert(model.vertices.end(), extra.vertices.begin(), extra.vertices.end());
-    model.raw.insert(model.raw.end(), extra.raw.begin(), extra.raw.end());
-    for (Image &texture : extra.textures) model.textures.push_back(std::move(texture));
-    for (std::string &name : extra.texture_names) model.texture_names.push_back(std::move(name));
-    for (std::string &name : extra.missing) model.missing.push_back(std::move(name));
-    for (Model::Batch batch : extra.batches) {
-        for (std::uint32_t &i : batch.triangles) i += vertex_base;
-        if (batch.texture >= 0) batch.texture += texture_base;
-        batch.group = group;
-        model.batches.push_back(std::move(batch));
-    }
-    for (int a = 0; a < 3; ++a) model.min[a] = std::min(model.min[a], extra.min[a]), model.max[a] = std::max(model.max[a], extra.max[a]);
-}
+bool word_char(unsigned char c) { return std::isalnum(c) || c == '_' || c == '-'; }
 
 }  // namespace
 
 const char *group_name(ModelGroup group) {
     switch (group) {
-    case ModelGroup::Robots: return "Robot parts";
-    case ModelGroup::Bosses: return "Bosses";
-    case ModelGroup::Items: return "Items";
-    case ModelGroup::LevelPieces: return "Level pieces";
+    case ModelGroup::Characters: return "Characters and creatures";
+    case ModelGroup::Props: return "Props";
+    case ModelGroup::Pickups: return "Pickups and minikits";
     case ModelGroup::Other: return "Other";
     case ModelGroup::Levels: return "Levels";
     }
     return "";
 }
 
-ModelLibrary::ModelLibrary(GameArchive &archive) : archive_(archive) { thread_ = std::thread([this] { scan(); }); }
+ModelLibrary::ModelLibrary(FibArchive &archive) : archive_(archive) { thread_ = std::thread([this] { scan(); }); }
 
 ModelLibrary::~ModelLibrary() {
     stop_ = true;
     if (thread_.joinable()) thread_.join();
 }
 
+// The archive keeps no names, only their hashes (fib.hpp). A model is asked for
+// as "models/<name>/<name>.bfnmdl", and its name is written somewhere in the
+// other files (the levels list what they place), so every word in every file
+// is tried as a name.
 void ModelLibrary::scan() {
-    std::map<std::pair<std::size_t, std::size_t>, std::size_t> seen;  // (hash, size) -> entries_
-    const auto &files = archive_.entries();
-    for (std::size_t f = 0u; f < files.size() && !stop_; ++f) {
+    std::unordered_set<std::string> tried;
+    std::map<std::string, std::uint32_t> found;  // name -> hash, sorted by name
+    const std::vector<FibEntry> files = archive_.entries();
+    for (std::size_t f = 0; f < files.size() && !stop_; ++f) {
         progress_ = static_cast<float>(f) / static_cast<float>(files.size());
-        const ArchiveEntry &file = files[f];
-        if (file.is("PSMF") || file.is("RIFF") || file.is("MIG.") || file.is("VAGp") || file.is("\x89PNG")) continue;
-        const std::vector<std::uint8_t> bytes = archive_.read(file);
-        if (bytes.empty()) continue;
-        const std::string_view all(reinterpret_cast<const char *>(bytes.data()), bytes.size());
-
-        // The pictures the scenes list by name (".TDL": count, then 24 bytes each: name, size, where from the list).
-        for (std::size_t at = all.find(".TDL"); at != std::string_view::npos; at = all.find(".TDL", at + 1u)) {
-            if (at + 16u > bytes.size()) break;
-            const std::uint32_t count = u32(bytes.data() + at + 4);
-            if (count == 0u || count > 4096u || at + 16u + 24u * count > bytes.size()) continue;
-            for (std::uint32_t k = 0; k < count; ++k) {
-                const std::uint8_t *row = bytes.data() + at + 16 + 24 * k;
-                const std::string name(reinterpret_cast<const char *>(row), strnlen(reinterpret_cast<const char *>(row), 16));
-                const std::uint32_t size = u32(row + 16), from = u32(row + 20);
-                if (name.empty() || at + from + size > bytes.size()) continue;
-                pictures_.push_back({name, {file.number, static_cast<std::uint32_t>(at + from), size}});
-            }
-        }
-
-        // Packed picture lists (the robots' parts: one per model, in the models' order).
-        std::vector<std::pair<std::uint32_t, std::uint32_t>> packed_lists;
-        for (std::size_t at = all.find(".TDL"); at != std::string_view::npos; at = all.find(".TDL", at + 1u)) {
-            if (at < 6u || !is_packed(bytes.data() + at - 6u, bytes.size() - at + 6u)) continue;
-            std::size_t used = 0u;
-            const std::vector<std::uint8_t> list = unpack(bytes.data() + at - 6u, bytes.size() - at + 6u, &used);
-            if (list.size() >= 16u && std::memcmp(list.data(), ".TDL", 4) == 0)
-                packed_lists.emplace_back(static_cast<std::uint32_t>(at - 6u), static_cast<std::uint32_t>(used));
-        }
-        std::size_t robot = 0;
-        // The models, in the order the file has them.
-        struct Found {
-            std::string name;
-            std::uint32_t offset, size;
-            bool packed;
-            std::size_t hash, length;
-        };
-        std::vector<Found> found;
-        for (std::size_t at = all.find(kGmoMagic); at != std::string_view::npos; at = all.find(kGmoMagic, at + 1u)) {
-            if (at >= 6u && is_packed(bytes.data() + at - 6u, bytes.size() - at + 6u)) {
-                std::size_t used = 0u;
-                const std::vector<std::uint8_t> gmo = unpack(bytes.data() + at - 6u, bytes.size() - at + 6u, &used);
-                if (gmo.size() >= 16u && std::memcmp(gmo.data(), kGmoMagic.data(), kGmoMagic.size()) == 0) {
-                    const std::string_view text(reinterpret_cast<const char *>(gmo.data()), gmo.size());
-                    found.push_back({gmo_name(gmo.data(), gmo.size()), static_cast<std::uint32_t>(at - 6u),
-                                     static_cast<std::uint32_t>(used), true, std::hash<std::string_view>{}(text), gmo.size()});
-                    continue;
-                }
-            }
-            const std::size_t size = loose_size(bytes.data() + at, bytes.size() - at);
-            if (size == 0u) continue;
-            found.push_back({gmo_name(bytes.data() + at, size), static_cast<std::uint32_t>(at), static_cast<std::uint32_t>(size), false,
-                             std::hash<std::string_view>{}(all.substr(at, size)), size});
-            at += size - 1u;
-        }
-        const bool scene = file.is("MSCR");
-        std::size_t last_level = std::string::npos;  // in entries_
-        for (std::size_t k = 0; k < found.size(); ++k) {
-            const Found &model = found[k];
-            ModelEntry entry{model.name, model.name, ModelGroup::Other, file.number, model.offset, model.size, model.packed, 1, -1};
-            bool shadow = false;
-            if (scene) {
-                const std::string previous = k > 0u ? found[k - 1u].name : std::string();
-                shadow = k > 0u && starts(model.name, "s") &&
-                         (model.name == "s" + previous || (is_level_name(previous) && !starts(previous, "s") && model.name != "stdoor") ||
-                          (starts(previous, "stmap") && is_level_name(previous)));
-                if (!shadow && is_level_name(model.name)) entry.group = ModelGroup::Levels, entry.label = level_label(model.name);
-                else if (!shadow) entry.group = ModelGroup::LevelPieces;
-            } else if (starts(model.name, "ch")) {
-                entry.group = ModelGroup::Robots, entry.label = robot_label(model.name);
-                if (model.packed && robot < packed_lists.size()) std::tie(entry.list_offset, entry.list_size) = packed_lists[robot];
-                ++robot;
-            } else if (starts(model.name, "Boss")) {
-                entry.group = ModelGroup::Bosses;
-                entry.label = model.name.substr(0, model.name.find("_ALL"));
-            } else if (file.is("PACK") && starts(model.name, "item")) {
-                entry.group = ModelGroup::Items;
-            } else if (entry.label.empty()) {
-                entry.label = "File " + std::to_string(file.number);
-            }
-            if (shadow) {
-                ModelEntry shade = entry;
-                shade.group = ModelGroup::Levels;
-                if (last_level != std::string::npos && entries_[last_level].shadow < 0) {
-                    entries_[last_level].shadow = static_cast<int>(entries_.size());
-                    shade.label.clear();  // not listed: shown with its level
-                    entries_.push_back(shade);
-                }
+        const std::vector<std::uint8_t> bytes = archive_.read(files[f]);
+        // Textures (u32 3, then at +8 0x50) name nothing.
+        if (bytes.size() >= 12u && bytes[0] == 3u && bytes[1] == 0u && bytes[8] == 0x50u && bytes[9] == 0u) continue;
+        std::string word;
+        for (std::size_t i = 0; i <= bytes.size(); ++i) {
+            if (i < bytes.size() && word_char(bytes[i])) {
+                if (word.size() < 64u) word += static_cast<char>(std::tolower(bytes[i]));
                 continue;
             }
-            const auto key = std::make_pair(model.hash, model.length);
-            if (const auto known = seen.find(key); known != seen.end()) {
-                ++entries_[known->second].copies;
-                last_level = std::string::npos;
-                // Its shadow is the same as before: still skip it.
-                if (entries_[known->second].group == ModelGroup::Levels) last_level = known->second;
-                continue;
+            if (word.size() >= 3u && std::isalpha(static_cast<unsigned char>(word[0])) && tried.insert(word).second) {
+                const std::string path = "models/" + word + "/" + word + ".bfnmdl";
+                if (const FibEntry *entry = archive_.find(path)) found.emplace(word, entry->hash);
             }
-            seen.emplace(key, entries_.size());
-            if (entry.group == ModelGroup::Levels) last_level = entries_.size();
-            entries_.push_back(std::move(entry));
+            word.clear();
         }
     }
-    std::sort(pictures_.begin(), pictures_.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
-    // By group (levels last), keeping the archive's order; shadows keep their place for the levels pointing at them.
-    std::vector<std::size_t> order(entries_.size());
-    for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
-    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
-        const auto rank = [&](std::size_t i) { return static_cast<int>(entries_[i].group) * 2 + (entries_[i].label.empty() ? 1 : 0); };
-        return rank(a) < rank(b);
-    });
-    std::vector<int> where(entries_.size());
-    for (std::size_t i = 0; i < order.size(); ++i) where[order[i]] = static_cast<int>(i);
-    std::vector<ModelEntry> sorted;
-    for (const std::size_t i : order) {
-        ModelEntry entry = entries_[i];
-        if (entry.shadow >= 0) entry.shadow = where[entry.shadow];
-        sorted.push_back(std::move(entry));
+    for (const auto &[name, hash] : found) {
+        ModelEntry entry;
+        entry.name = name;
+        entry.label = name;
+        entry.hash = hash;
+        if (starts(name, "char_")) entry.group = ModelGroup::Characters, entry.label = name.substr(5);
+        else if (name.find("minikit") != std::string::npos || name.find("_item_") != std::string::npos || starts(name, "pickup"))
+            entry.group = ModelGroup::Pickups;
+        else if (name.find("_prop_") != std::string::npos) entry.group = ModelGroup::Props;
+        else entry.group = ModelGroup::Other;
+        entries_.push_back(std::move(entry));
     }
-    entries_ = std::move(sorted);
+    std::stable_sort(entries_.begin(), entries_.end(), [](const ModelEntry &a, const ModelEntry &b) { return a.group < b.group; });
     progress_ = 1.f;
     ready_ = true;
 }
 
 std::vector<std::uint8_t> ModelLibrary::bytes(const ModelEntry &entry) const {
-    const ArchiveEntry *file = archive_.find(entry.number);
-    if (file == nullptr) return {};
-    std::vector<std::uint8_t> data = archive_.read(*file, entry.offset, entry.size);
-    if (entry.packed) data = unpack(data.data(), data.size());
-    return data;
+    const FibEntry *file = archive_.find(entry.hash);
+    return file != nullptr ? archive_.read(*file) : std::vector<std::uint8_t>{};
 }
 
 std::optional<Model> ModelLibrary::load(const ModelEntry &entry, std::string &error) const {
@@ -252,46 +94,19 @@ std::optional<Model> ModelLibrary::load(const ModelEntry &entry, std::string &er
         error = "The archive cannot be read.";
         return std::nullopt;
     }
-    const int number = entry.number;
-    // A robot part's own pictures, in order.
-    std::vector<std::optional<Image>> own;
-    if (entry.list_size != 0u)
-        if (const ArchiveEntry *file = archive_.find(entry.number)) {
-            const std::vector<std::uint8_t> packed = archive_.read(*file, entry.list_offset, entry.list_size);
-            const std::vector<std::uint8_t> list = unpack(packed.data(), packed.size());
-            if (list.size() >= 16u) {
-                const std::uint32_t count = std::min<std::uint32_t>(u32(list.data() + 4), 64u);
-                for (std::uint32_t k = 0; k < count && 16u + 24u * k + 24u <= list.size(); ++k) {
-                    const std::uint8_t *row = list.data() + 16 + 24 * k;
-                    const std::uint32_t size = u32(row + 16), from = u32(row + 20);
-                    own.push_back(from + size <= list.size() ? decode_gim(list.data() + from, size) : std::nullopt);
-                }
-            }
-        }
-    const TextureLookup lookup = [this, number, &own](const std::string &name, std::size_t index) -> std::optional<Image> {
-        if (index < own.size() && own[index]) return own[index];
-        const auto low = std::lower_bound(pictures_.begin(), pictures_.end(), name,
-                                          [](const auto &item, const std::string &key) { return item.first < key; });
-        const Picture *best = nullptr;
-        for (auto it = low; it != pictures_.end() && it->first == name; ++it)
-            if (best == nullptr || it->second.number == number) best = &it->second;
-        if (best == nullptr) return std::nullopt;
-        const ArchiveEntry *file = archive_.find(best->number);
-        if (file == nullptr) return std::nullopt;
-        const std::vector<std::uint8_t> gim = archive_.read(*file, best->offset, best->size);
-        return decode_gim(gim.data(), gim.size());
+    // "GL_Leech01Diff32_c4x4.tga" is kept as models/textures/gl_leech01diff32_c4x4.btga.
+    const TextureLookup lookup = [this](const std::string &name, std::size_t) -> std::optional<Image> {
+        std::string path = "models/textures/" + name;
+        if (path.size() > 4u && path.compare(path.size() - 4u, 4u, ".tga") == 0) path.insert(path.size() - 3u, "b");
+        const std::vector<std::uint8_t> btga = archive_.read(path);
+        return btga.empty() ? std::nullopt : decode_btga(btga.data(), btga.size());
     };
-    return decode_gmo(data.data(), data.size(), lookup, error);
-}
-
-std::optional<Model> ModelLibrary::load_level(const ModelEntry &entry, std::string &error) const {
-    std::optional<Model> model = load(entry, error);
-    if (model && entry.shadow >= 0 && static_cast<std::size_t>(entry.shadow) < entries_.size()) {
-        std::string ignored;
-        if (std::optional<Model> shadow = load(entries_[entry.shadow], ignored)) merge(*model, std::move(*shadow), 1);
-    }
+    std::optional<Model> model = decode_fnmdl(data.data(), data.size(), lookup, error);
+    if (model) model->name = entry.name;
     return model;
 }
+
+std::optional<Model> ModelLibrary::load_level(const ModelEntry &entry, std::string &error) const { return load(entry, error); }
 
 void render_model(const Model &model, const ModelView &view, int width, int height, std::vector<std::uint8_t> &rgba,
                   const std::vector<Model::Vertex> *posed) {
