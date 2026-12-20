@@ -30,6 +30,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <functional>
 #include <atomic>
 #include <future>
@@ -414,6 +415,8 @@ private:
     void music_controls();
     // The game's movies (catalog.hpp), and its music to choose from.
     void movies_list();
+    std::vector<std::uint8_t> movie_data(const MovieFile &movie) const;
+    bool movies_playable() const;
     void movie_player();
     void play_movie(const MovieFile &movie);
     void stop_movie();
@@ -952,6 +955,7 @@ void Window::load_media() {
             std::cerr << "[media] " << e.what() << std::endl;
         }
         if (tracks_.empty()) tracks_ = loose_music(folder / "USRDIR" / "music");
+        if (movies_.empty()) movies_ = find_cutscenes(folder / "USRDIR" / "cutscenes");
         if (fs::exists(folder / "SND0.AT3")) tracks_.insert(tracks_.begin(), MusicTrack{-1, "PSP menu theme", "", {}});
         track_ = 0u;
         for (std::size_t i = 0u; i < tracks_.size(); ++i)  // the game's title theme, unless another was picked
@@ -1015,8 +1019,7 @@ void Window::background_movie_frame() {
     for (const MovieFolder &folder : movies_)
         for (const MovieFile &movie : folder.movies)
             if (movie.background) list.push_back(&movie);
-    const bool wanted = movie_background_ && media_available() && movie_ == nullptr && !history_open_ && !textures_open_ && !list.empty() &&
-                        archive_ != nullptr;
+    const bool wanted = movie_background_ && movies_playable() && movie_ == nullptr && !history_open_ && !textures_open_ && !list.empty();
     if (!wanted) {
         stop_background_movie();
         return;
@@ -1024,11 +1027,11 @@ void Window::background_movie_frame() {
     if (background_movie_ == nullptr || background_movie_->finished()) {
         static std::mt19937 random{std::random_device{}()};
         std::size_t next = random() % list.size();
-        if (list.size() > 1u && list[next]->number == background_movie_at_) next = (next + 1u) % list.size();
-        background_movie_at_ = list[next]->number;
+        if (list.size() > 1u && static_cast<int>(next) == background_movie_at_) next = (next + 1u) % list.size();
+        background_movie_at_ = static_cast<int>(next);
         background_movie_.reset();
-        const ArchiveEntry *entry = archive_->find(background_movie_at_);
-        if (entry != nullptr) background_movie_ = std::make_unique<Movie>(archive_->read(*entry), *mixer_, false, 1.25);
+        std::vector<std::uint8_t> data = movie_data(*list[next]);
+        if (!data.empty()) background_movie_ = std::make_unique<Movie>(std::move(data), *mixer_, false, 1.25);
         if (background_movie_ == nullptr || !background_movie_->ok()) {
             background_movie_.reset();
             movie_background_ = false;  // do not try every frame
@@ -1123,7 +1126,7 @@ void Window::music_controls() {
     if (tracks_.empty() && music_.empty()) return;
     const ImGuiStyle &style = ImGui::GetStyle();
     const float box = ImGui::GetFrameHeight() + style.ItemInnerSpacing.x;
-    const bool movies = media_available() && !movies_.empty();
+    const bool movies = movies_playable() && !movies_.empty();
     const float combo = (shuffle_ ? 230 : 160) * scale_;
     const float width = (movies ? box + ImGui::CalcTextSize("Movies").x + style.ItemSpacing.x : 0.f) + box +
                         ImGui::CalcTextSize("Music").x + style.ItemSpacing.x + 90 * scale_ + (tracks_.size() > 1u ? style.ItemSpacing.x + combo : 0.f);
@@ -1192,12 +1195,12 @@ void Window::header() {
 void Window::play_movie(const MovieFile &movie) {
     stop_movie();
     if (!mixer_) mixer_ = std::make_unique<Mixer>();
-    const ArchiveEntry *entry = archive_ != nullptr ? archive_->find(movie.number) : nullptr;
-    if (entry == nullptr) {
-        message_ = "This movie is not in the game's archive.";
+    std::vector<std::uint8_t> data = movie_data(movie);
+    if (data.empty()) {
+        message_ = "This movie is not on the disc.";
         return;
     }
-    movie_ = std::make_unique<Movie>(archive_->read(*entry), *mixer_);
+    movie_ = std::make_unique<Movie>(std::move(data), *mixer_);
     if (!movie_->ok()) {
         message_ = movie_->error();
         movie_.reset();
@@ -1207,6 +1210,21 @@ void Window::play_movie(const MovieFile &movie) {
     movie_mouse_at_ = SDL_GetTicks64();
     movie_texture_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, movie_->width(),
                                        movie_->height());
+}
+
+// A movie's file: loose on the disc or in Rengoku II's archive.
+std::vector<std::uint8_t> Window::movie_data(const MovieFile &movie) const {
+    if (!movie.file.empty()) {
+        std::ifstream in(movie.file, std::ios::binary);
+        return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    }
+    const ArchiveEntry *entry = archive_ != nullptr ? archive_->find(movie.number) : nullptr;
+    return entry != nullptr ? archive_->read(*entry) : std::vector<std::uint8_t>{};
+}
+
+// LEGO Harry Potter's cutscenes are decoded here; PSMF movies need FFmpeg.
+bool Window::movies_playable() const {
+    return media_available() || (!movies_.empty() && !movies_.front().movies.empty() && !movies_.front().movies.front().file.empty());
 }
 
 void Window::stop_movie() {
@@ -1234,10 +1252,11 @@ void Window::movies_list() {
         ImGui::PushID(folder.title.c_str());
         if (ImGui::CollapsingHeader(folder.title.c_str(), &folder == &movies_.front() ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
             for (const MovieFile &movie : folder.movies) {
-                ImGui::PushID(movie.number);
+                ImGui::PushID(&movie);
                 if (ImGui::Selectable(movie.title.c_str())) chosen = &movie;
                 ImGui::PopID();
-                if (movie.note.empty()) ImGui::SetItemTooltip("Archive file %d", movie.number);
+                if (!movie.file.empty()) ImGui::SetItemTooltip("%s", movie.note.c_str());
+                else if (movie.note.empty()) ImGui::SetItemTooltip("Archive file %d", movie.number);
                 else ImGui::SetItemTooltip("%s\nArchive file %d", movie.note.c_str(), movie.number);
             }
         }
@@ -1246,7 +1265,7 @@ void Window::movies_list() {
     ImGui::EndChild();
     if (ImGui::Button("Close") || ImGui::IsKeyPressed(ImGuiKey_Escape) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight))
         ImGui::CloseCurrentPopup();
-    if (!media_available()) {
+    if (!movies_playable()) {
         ImGui::SameLine();
         ImGui::TextDisabled("This build cannot play movies (no FFmpeg).");
     }
@@ -1572,7 +1591,7 @@ void Window::museum_page() {
         {"Sounds", "A sound test: the game's music and every sound effect, to hear and save.", &sounds_open_, disc},
         {"Text", "Every line of text in five languages: the dialogue, the tutorial, the parts, the manual and the story's scripts.", &texts_open_, disc},
         {"Textures", "Every picture: menus, screens, fonts, the levels' and the models' textures. Save them as PNG.", &textures_open_, disc},
-        {"Movies", "Every movie in the game: the story, the other languages and the trailers.", &open_movies_, !movies_.empty()},
+        {"Movies", "Every cutscene in the game, year by year, with its sound.", &open_movies_, !movies_.empty()},
         {"Unused", "What the disc carries but never shows: Europe's game-sharing program and logo, stand-ins, a line of Japanese, empty numbers.", &unused_open_, disc},
         {"Your collection", "Your own scans or photos of the box, the manual and the UMD, kept here.", &scans_open_, true},
     };
@@ -3149,7 +3168,7 @@ void Window::frame() {
         if (!movies_.empty()) {
             ImGui::SameLine();
             if (ImGui::Button("Movies", button)) open_movies_ = true;
-            ImGui::SetItemTooltip("Every movie in the game: the story, the other languages and the trailers.");
+            ImGui::SetItemTooltip("Every cutscene in the game, year by year.");
         }
         if (ImGui::Button("Museum", {button.x, 0})) museum_open_ = true;
         studs();
@@ -3235,7 +3254,8 @@ int Window::run() {
         if (shot_movie != nullptr && media_loaded_) {
             for (const MovieFolder &folder : movies_)
                 for (const MovieFile &movie : folder.movies)
-                    if (movie.number == std::atoi(shot_movie)) play_movie(movie);
+                    if ((movie.file.empty() && movie.number == std::atoi(shot_movie)) || movie.note == std::string("cutscenes/") + shot_movie)
+                        play_movie(movie);
             shot_movie = nullptr;
         }
         if (shot_texture != nullptr && textures_ != nullptr && textures_->ready()) {

@@ -16,6 +16,7 @@ struct MovieFile {
     std::string title;
     std::string note;   // a line for its tooltip
     bool background{};  // one of those that play behind the main page
+    std::filesystem::path file;  // a loose file on the disc (LEGO Harry Potter's cutscenes); empty: in the archive
 };
 
 struct MovieFolder {
@@ -26,6 +27,8 @@ struct MovieFolder {
 // The story first, then the other languages, then the trailers; a movie the list
 // does not know goes to "Other".
 std::vector<MovieFolder> find_movies(const GameArchive &archive);
+// LEGO Harry Potter's cutscenes (USRDIR/cutscenes/y<year>_<level>[_<part>].fmv), by year.
+std::vector<MovieFolder> find_cutscenes(const std::filesystem::path &folder);
 
 struct MusicTrack {
     int number{-1};  // the archive entry; -1 = the disc's SND0.AT3
