@@ -3,7 +3,7 @@
 Spooky Cerberus is forked from Cyborg Kitty: from 0.3.0 (Cyborg Kitty) down, the entries are Cyborg Kitty's, and from
 0.80.2 down, Ocean Crab's.
 
-## Unreleased (Spooky Cerberus)
+## 0.1.0 (Spooky Cerberus)
 
 LEGO Harry Potter: Years 1-4 (PSP, `ULUS-10500`) boots to its menus.
 
