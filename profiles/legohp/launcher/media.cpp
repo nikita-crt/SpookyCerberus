@@ -1,5 +1,7 @@
 #include "media.hpp"
 
+#include "fmv.hpp"
+
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
 #define STBI_ONLY_JPEG
@@ -473,6 +475,21 @@ struct Movie::State {
 
 Movie::Movie(std::vector<std::uint8_t> psmf, Mixer &mixer, bool sound, double speed)
     : mixer_(mixer), speed_(speed), state_(std::make_unique<State>()) {
+    if (psmf.size() >= 4u && std::memcmp(psmf.data(), "FMV!", 4) == 0) {
+        fmv_ = std::make_unique<FmvDecoder>(std::move(psmf));
+        if (!fmv_->ok()) {
+            error_ = fmv_->error();
+            return;
+        }
+        width_ = fmv_->width(), height_ = fmv_->height();
+        duration_ = static_cast<double>(fmv_->frames()) / fmv_->rate();
+        has_audio_ = sound && mixer.open();
+        ok_ = true;
+        if (has_audio_) mixer_.movie_clear();
+        start_ticks_ = SDL_GetTicks64();
+        thread_ = std::thread([this] { decode_fmv(); });
+        return;
+    }
 #ifdef SPOOKYCERBERUS_MEDIA
     State &s = *state_;
     s.psmf = std::move(psmf);
@@ -660,6 +677,56 @@ void Movie::decode() {
         }
         decode_video(false);
         if (has_audio_) decode_audio();
+    }
+    done_ = true;
+}
+
+// An FMV cutscene: pictures at the file's rate, the sound turned into floats at
+// the mixer's rate (it is 44100 Hz; the mixer runs at 48000).
+void Movie::decode_fmv() {
+    std::vector<std::int16_t> sound;
+    std::vector<float> mixed;
+    double source_at = 0.0;  // where the next mixer sample falls in `sound`, in frames
+    const double step = static_cast<double>(fmv_->sample_rate()) / kMixRate;
+    while (!stop_) {
+        bool full;
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            full = frames_.size() >= 12u;
+        }
+        if (has_audio_ && mixer_.movie_queued() > static_cast<std::size_t>(kMixRate)) full = true;
+        if (has_audio_ && mixer_.movie_queued() < static_cast<std::size_t>(kMixRate / 4)) full = false;
+        if (full) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            continue;
+        }
+        Frame frame{static_cast<double>(frames_made_) / fmv_->rate(), {}};
+        if (!fmv_->next(frame.rgba, sound)) break;
+        ++frames_made_;
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            frames_.push_back(std::move(frame));
+        }
+        if (!has_audio_) {
+            sound.clear();
+            continue;
+        }
+        // Linear interpolation between the two nearest samples; keep the last one for the next round.
+        const std::size_t have = sound.size() / 2u;
+        mixed.clear();
+        while (source_at + 1.0 < static_cast<double>(have)) {
+            const auto i = static_cast<std::size_t>(source_at);
+            const float t = static_cast<float>(source_at - static_cast<double>(i));
+            for (int c = 0; c < 2; ++c)
+                mixed.push_back((sound[i * 2u + c] * (1.f - t) + sound[(i + 1u) * 2u + c] * t) / 32768.f);
+            source_at += step;
+        }
+        if (!mixed.empty()) mixer_.movie_push(mixed.data(), mixed.size() / 2u);
+        if (have > 1u) {
+            const std::size_t used = std::min(static_cast<std::size_t>(source_at), have - 1u);
+            sound.erase(sound.begin(), sound.begin() + static_cast<std::ptrdiff_t>(used * 2u));
+            source_at -= static_cast<double>(used);
+        }
     }
     done_ = true;
 }

@@ -87,10 +87,14 @@ std::vector<float> decode_music(const std::vector<std::uint8_t> &bytes);
 
 // A PSMF movie (the PSP's own: H.264 video and ATRAC3plus sound in 2048-byte MPEG
 // packs), decoded on a thread of its own: frames to show, and audio for the mixer.
+class FmvDecoder;
+
 class Movie {
 public:
-    // Without sound (the launcher's background), `speed` times as fast.
-    Movie(std::vector<std::uint8_t> psmf, Mixer &mixer, bool sound = true, double speed = 1.0);
+    // A PSMF movie (H.264 + ATRAC3plus, needs FFmpeg) or one of LEGO Harry
+    // Potter's "FMV!" cutscenes (fmv.hpp, decoded here). Without sound (the
+    // launcher's background), `speed` times as fast.
+    Movie(std::vector<std::uint8_t> data, Mixer &mixer, bool sound = true, double speed = 1.0);
     ~Movie();
     [[nodiscard]] bool ok() const { return ok_; }
     [[nodiscard]] const std::string &error() const { return error_; }
@@ -114,6 +118,7 @@ private:
     bool demux_pack();  // false at the end of the stream
     void decode_video(bool flush);
     void decode_audio();
+    void decode_fmv();
 
     Mixer &mixer_;
     bool ok_{};
@@ -134,6 +139,7 @@ private:
     std::uint64_t paused_ticks_{};
     std::uint64_t paused_at_{};
     std::unique_ptr<State> state_;
+    std::unique_ptr<FmvDecoder> fmv_;
     std::thread thread_;
 };
 
