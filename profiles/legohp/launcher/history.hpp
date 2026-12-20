@@ -1,11 +1,10 @@
 #pragma once
-// The launcher's History page: the story of Rengoku II: The Stairway to
-// H.E.A.V.E.N. (from "Rengoku II: The Stairway to H.E.A.V.E.N.: desarrollo,
-// narrativa y recepción crítica", Spooky Cerberus's own research), in chapters.
+// The launcher's History page: the story of LEGO Harry Potter: Years 1-4 and its
+// PSP version, in chapters (a first version: what is well known or on the disc).
 //
 // A paragraph is plain text, except:
 //   "> ..."   a quotation           "- ..."   a list item
-//   "# ..."   a small heading       "@dates" / "@purgatory" / "@controls" / "@scores" / "@sequel"   a table
+//   "# ..."   a small heading       "@versions" / "@disc"   a table
 
 #include <vector>
 
@@ -22,7 +21,7 @@ struct HistoryTable {
     std::vector<const char *> header;
     std::vector<std::vector<const char *>> rows;
 };
-// "@dates", "@purgatory", "@controls", "@scores", "@sequel"; null when unknown.
+// "@versions", "@disc"; null when unknown.
 const HistoryTable *history_table(const char *name);
 
 }  // namespace spookycerberus
