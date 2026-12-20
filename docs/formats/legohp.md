@@ -75,11 +75,51 @@ About a quarter of the texture names in the models do not appear under `models/t
 `HW_HagridsHut_PumpkinDiff64`, the minifigures' heads). They are probably stored under the name of the level that
 loads them. Not found yet.
 
-## `USRDIR/cutscenes/*.fmv`: the cutscenes (not read yet)
+## `USRDIR/cutscenes/*.fmv`: the cutscenes
 
-TT's own container, `"FMV!"`: `u16` version (0x112), `u16` 30 (frames per second), `u16` 480, `u16` 272, `u32` frames,
-…, sound `44100` Hz. Then chunks: `"FMV"` + `u32` size (a video frame; 0 = the same picture again) and `"FMA"` + `u32`
-size (sound, 0x5BE bytes per frame). FFmpeg does not know the video codec: the game's decoder has to be read.
+TT's own format, read from the game's player (`0x08958B90` reads the chunks, `0x0895A208` decodes a picture,
+`0x08966A80` the sound) and decoded by the launcher (`launcher/fmv.*`, no FFmpeg needed). All 50 decode.
+
+Header (0x28 bytes): `"FMV!"`, `u16` version (0x112), `u16` frames per second (30), `u16` width (480), `u16` height
+(272), `u32` frames, …, at 0x20 `u32` sound rate (44100). Then chunks of a 4-byte tag, `u32` size and the data:
+
+| Tag | What |
+|---|---|
+| `FMVk` | a picture (the first ones) |
+| `FMVd` | a picture (the rest) |
+| `FMVn` | the same picture again (size 0) |
+| `FMA\0` | 1/30 s of sound (0x5BE bytes) |
+
+**Picture.** `s16 n`, then `n` bytes that unpack to one byte per 16×16 macroblock (30 × 17), then the picture data.
+
+The unpacking (`0x08959EC8`): the first byte is a mark; any other byte stands for itself. After the mark comes `c`:
+below 3, the mark `c+1` times; otherwise the next byte `c+1` times (with `c & 0x80`, `c` = `(c&0x7F)<<8 | next byte`).
+
+Each macroblock's byte:
+
+| Byte | Macroblock |
+|---|---|
+| 0 | as in the last picture |
+| 1 | from the last picture at (x − dx, y − dy): `dx`, `dy` are 5 bits each, ≥ 16 means minus 32; chroma moves `d >> 1` |
+| 2 | one colour: 8 bits Y, Cb, Cr |
+| 0xFF | six 8×8 DCT blocks: four of Y (left to right, top to bottom), then Cb and Cr (4:2:0) |
+
+The picture data:
+- a quality byte `q`: JPEG's standard tables (Annex K), scaled like the IJG library (`5000/q` below 50, `200 − 2q`
+  from there; clamped 1–255) and multiplied by the AAN factors of their row and column;
+- in the first picture only, four Huffman tables, each written as in a JPEG DHT (16 counts, then the values): DC Y,
+  AC Y, DC colour, AC colour;
+- the bits, MSB first, with **no** 0xFF byte stuffing.
+
+The blocks are baseline JPEG: DC as a difference from the last block of the same component (from 0 at the start of
+each picture), then run/size AC codes (0x00 = end of block, 0xF0 = 16 zeros).
+
+The game keeps its blocks turned: the zigzag table (EBOOT `0x089D42C0`) is JPEG's with rows and columns swapped, and
+so is the quantisation table. Its VFPU IDCT (`0x0895AB1C`) is the IJG float AAN one, with the same constants. The
+output is `(x + 1024) / 2040 · 255`, clamped, i.e. `x/8 + 128`. YCbCr to RGB uses the usual JFIF factors.
+
+**Sound** (`0x08966A80`): IMA ADPCM, stereo. The first `FMA` chunk starts with each channel's state (`s16` sample,
+`u8` step index, `u8` unused); after that, 4-bit codes, low half of each byte first, left and right in turn.
 
 ## `USRDIR/music/*.at3`
 
