@@ -12,6 +12,7 @@
 
 #include <unordered_map>
 #include <algorithm>
+#include <set>
 #include <atomic>
 #include <bit>
 #include <array>
@@ -957,6 +958,29 @@ GeGpuHardwareTransform build_gpu_hardware_transform(
     hw.depth_clip_enabled = (data24(commands[0x1Cu]) & 1u) != 0u;
     hw.cull_enabled = gpu_hardware_cull_enabled() && (data24(commands[0x1Du]) & 1u) != 0u;
     hw.accept_counter_clockwise = (data24(commands[0x9Bu]) & 1u) != 0u;
+    // PSPRECOMP_GE_VIEWPORT_LOG: each new viewport / offset / scissor / framebuffer once.
+    static const bool viewport_log = std::getenv("PSPRECOMP_GE_VIEWPORT_LOG") != nullptr;
+    if (viewport_log) {
+        static std::set<std::array<std::uint32_t, 13>> seen;
+        const std::array<std::uint32_t, 13> key{data24(commands[0x42u]), data24(commands[0x43u]), data24(commands[0x45u]),
+                                                data24(commands[0x46u]), data24(commands[0x4Cu]), data24(commands[0x4Du]),
+                                                data24(commands[0xD4u]), data24(commands[0xD5u]), data24(commands[0x9Cu]),
+                                                data24(commands[0x9Du]), data24(commands[0x15u]), data24(commands[0x16u]),
+                                                data24(commands[0xD2u])};
+        if (seen.size() < 64u && seen.insert(key).second)
+            std::fprintf(stderr,
+                         "[ge-viewport] scale %.1f %.1f center %.1f %.1f offset %.1f %.1f scissor %06X-%06X "
+                         "fb %06X/%06X region %06X-%06X psm %u\n",
+                         hw.viewport_scale_x, hw.viewport_scale_y, hw.viewport_center_x, hw.viewport_center_y,
+                         hw.viewport_offset_x, hw.viewport_offset_y, key[6], key[7], key[8], key[9], key[10], key[11],
+                         key[12]);
+        static std::set<std::array<float, 16>> seen_projection;
+        if (seen_projection.size() < 32u && seen_projection.insert(transform.projection).second) {
+            std::fprintf(stderr, "[ge-projection]");
+            for (const float v : transform.projection) std::fprintf(stderr, " %.4g", v);
+            std::fprintf(stderr, "\n");
+        }
+    }
 
     return hw;
 }
