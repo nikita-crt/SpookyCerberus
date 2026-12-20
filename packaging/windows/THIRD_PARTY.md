@@ -6,7 +6,7 @@
 - **Dear ImGui**: MIT license. https://github.com/ocornut/imgui
 - **FFmpeg** (libavcodec, libavformat, libavutil, libswscale, libswresample): LGPL 2.1 or later, as separate
   shared libraries that can be replaced; built from the unmodified FFmpeg 7.1.1 source
-  (https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz) by `packaging/ffmpeg/build.sh` in Ocean Crab's repository (the project Cyborg Kitty is forked from; the same script is in this one),
+  (https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz) by `packaging/ffmpeg/build.sh` in this repository,
   which lists the exact configuration. https://ffmpeg.org
 - **stb_image**: public domain (or MIT). https://github.com/nothings/stb
 - **Vulkan headers**: Apache License 2.0. https://github.com/KhronosGroup/Vulkan-Headers

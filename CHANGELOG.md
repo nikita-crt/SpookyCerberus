@@ -17,6 +17,14 @@ LEGO Harry Potter: Years 1-4 (PSP, `ULUS-10500`) boots to its menus.
 - Memory stick: the free space check (GETSIZE) says the save fits.
 - Saves, photos, mods and shaders go to `spookycerberus` folders, apart from Cyborg Kitty's.
 
+### Launcher
+- LEGO-brick look in the style of Ocean Crab's and Cyborg Kitty's menus, with the game's music and its own History.
+- **Models** (museum): every 3D model in the game, read from `legoharrypotterpsp.fib`, to turn around and export for
+  Blender.
+- **Movies**: the 50 cutscenes, year by year, with their sound (the game's own FMV format, decoded without FFmpeg); they
+  also play behind the main page.
+- Packaged as `SpookyCerberus-x86_64.AppImage` and `SpookyCerberus-Setup.exe`, with nothing from the game inside.
+
 ## 0.3.0 (Cyborg Kitty)
 
 ### Added

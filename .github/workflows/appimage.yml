@@ -3,9 +3,10 @@ name: AppImage
 # Builds the launcher. On a version tag it is also attached to that release.
 # Nothing from the game is here: players compile their own copy.
 
-# Only by hand for now: the packaging still builds Cyborg Kitty's launcher, which is being
-# adapted to LEGO Harry Potter. Put the push triggers back when it is ready.
 on:
+  push:
+    branches: [main]
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -61,12 +62,12 @@ jobs:
           fi
 
       - name: Check that it starts
-        run: APPIMAGE_EXTRACT_AND_RUN=1 out/appimage/CyborgKitty-x86_64.AppImage --help
+        run: APPIMAGE_EXTRACT_AND_RUN=1 out/appimage/SpookyCerberus-x86_64.AppImage --help
 
       - uses: actions/upload-artifact@v4
         with:
-          name: CyborgKitty-x86_64.AppImage
-          path: out/appimage/CyborgKitty-x86_64.AppImage
+          name: SpookyCerberus-x86_64.AppImage
+          path: out/appimage/SpookyCerberus-x86_64.AppImage
 
       - name: Attach to the release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -78,6 +79,6 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           awk -v v="$version" '/^## /{on = ($2 == v); next} on' CHANGELOG.md > notes.md
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "Cyborg Kitty $version" --notes-file notes.md ||
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "Spooky Cerberus $version" --notes-file notes.md ||
             gh release view "$GITHUB_REF_NAME" >/dev/null
-          gh release upload "$GITHUB_REF_NAME" out/appimage/CyborgKitty-x86_64.AppImage --clobber
+          gh release upload "$GITHUB_REF_NAME" out/appimage/SpookyCerberus-x86_64.AppImage --clobber

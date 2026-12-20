@@ -3,17 +3,17 @@
 Unicode true
 !include MUI2.nsh
 
-Name "Cyborg Kitty"
+Name "Spooky Cerberus"
 OutFile "${OUT}"
 ; Fixed on purpose: uninstalling deletes the whole folder.
-InstallDir "$LOCALAPPDATA\Programs\CyborgKitty"
+InstallDir "$LOCALAPPDATA\Programs\SpookyCerberus"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
-BrandingText "Cyborg Kitty ${VERSION}"
+BrandingText "Spooky Cerberus ${VERSION}"
 
-!define MUI_ICON "${__FILEDIR__}\cyborgkitty.ico"
-!define MUI_UNICON "${__FILEDIR__}\cyborgkitty.ico"
-!define MUI_FINISHPAGE_RUN "$INSTDIR\CyborgKitty.exe"
+!define MUI_ICON "${__FILEDIR__}\spookycerberus.ico"
+!define MUI_UNICON "${__FILEDIR__}\spookycerberus.ico"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\SpookyCerberus.exe"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -22,12 +22,12 @@ BrandingText "Cyborg Kitty ${VERSION}"
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "Spanish"
 
-!define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\CyborgKitty"
+!define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\SpookyCerberus"
 
-LangString InUse ${LANG_ENGLISH} "Cyborg Kitty is still open. Close it (and the game), then press Retry."
-LangString InUse ${LANG_SPANISH} "Cyborg Kitty sigue abierto. Ciérralo (y el juego también) y pulsa Reintentar."
-LangString Blocked ${LANG_ENGLISH} "CyborgKitty.exe is missing after installing: an antivirus most likely blocked or removed it.$\r$\n$\r$\nAdd this folder to your antivirus exclusions and install again:$\r$\n$INSTDIR"
-LangString Blocked ${LANG_SPANISH} "Falta CyborgKitty.exe después de instalar: lo más probable es que un antivirus lo bloqueara o lo quitara.$\r$\n$\r$\nAgrega esta carpeta a las exclusiones del antivirus y vuelve a instalar:$\r$\n$INSTDIR"
+LangString InUse ${LANG_ENGLISH} "Spooky Cerberus is still open. Close it (and the game), then press Retry."
+LangString InUse ${LANG_SPANISH} "Spooky Cerberus sigue abierto. Ciérralo (y el juego también) y pulsa Reintentar."
+LangString Blocked ${LANG_ENGLISH} "SpookyCerberus.exe is missing after installing: an antivirus most likely blocked or removed it.$\r$\n$\r$\nAdd this folder to your antivirus exclusions and install again:$\r$\n$INSTDIR"
+LangString Blocked ${LANG_SPANISH} "Falta SpookyCerberus.exe después de instalar: lo más probable es que un antivirus lo bloqueara o lo quitara.$\r$\n$\r$\nAgrega esta carpeta a las exclusiones del antivirus y vuelve a instalar:$\r$\n$INSTDIR"
 
 ; An update starts the installer while the old launcher is closing, and the
 ; game may still be running: wait until both programs can be deleted.
@@ -52,30 +52,30 @@ LangString Blocked ${LANG_SPANISH} "Falta CyborgKitty.exe después de instalar: 
 !macroend
 
 Section
-    !insertmacro WaitFree launcher "$INSTDIR\CyborgKitty.exe"
+    !insertmacro WaitFree launcher "$INSTDIR\SpookyCerberus.exe"
     !insertmacro WaitFree game "$INSTDIR\engine\LegoHPNative.exe"
     RMDir /r "$INSTDIR"
     SetOutPath "$INSTDIR"
     File /r "${APP}\*"
     WriteUninstaller "$INSTDIR\Uninstall.exe"
-    CreateShortcut "$SMPROGRAMS\Cyborg Kitty.lnk" "$INSTDIR\CyborgKitty.exe"
-    CreateShortcut "$DESKTOP\Cyborg Kitty.lnk" "$INSTDIR\CyborgKitty.exe"
-    WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "Cyborg Kitty"
+    CreateShortcut "$SMPROGRAMS\Spooky Cerberus.lnk" "$INSTDIR\SpookyCerberus.exe"
+    CreateShortcut "$DESKTOP\Spooky Cerberus.lnk" "$INSTDIR\SpookyCerberus.exe"
+    WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "Spooky Cerberus"
     WriteRegStr HKCU "${UNINSTALL}" "DisplayVersion" "${VERSION}"
-    WriteRegStr HKCU "${UNINSTALL}" "DisplayIcon" "$INSTDIR\CyborgKitty.exe"
+    WriteRegStr HKCU "${UNINSTALL}" "DisplayIcon" "$INSTDIR\SpookyCerberus.exe"
     WriteRegStr HKCU "${UNINSTALL}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
     ; Antiviruses may take a new, unsigned launcher away just after it is written.
     Sleep 2000
-    IfFileExists "$INSTDIR\CyborgKitty.exe" installed
+    IfFileExists "$INSTDIR\SpookyCerberus.exe" installed
     MessageBox MB_OK|MB_ICONSTOP "$(Blocked)" /SD IDOK
     Abort
     installed:
 SectionEnd
 
-; The player's game and saves stay, in %LOCALAPPDATA%\CyborgKitty.
+; The player's game and saves stay, in %LOCALAPPDATA%\SpookyCerberus.
 Section Uninstall
-    Delete "$SMPROGRAMS\Cyborg Kitty.lnk"
-    Delete "$DESKTOP\Cyborg Kitty.lnk"
-    RMDir /r "$LOCALAPPDATA\Programs\CyborgKitty"
+    Delete "$SMPROGRAMS\Spooky Cerberus.lnk"
+    Delete "$DESKTOP\Spooky Cerberus.lnk"
+    RMDir /r "$LOCALAPPDATA\Programs\SpookyCerberus"
     DeleteRegKey HKCU "${UNINSTALL}"
 SectionEnd

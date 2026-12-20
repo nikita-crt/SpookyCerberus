@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Spooky Cerberus
+Comment=LEGO Harry Potter: Years 1-4 (PSP), native on your computer
+Exec=SpookyCerberus
+Icon=spookycerberus
+Categories=Game;
+Terminal=false

@@ -5,20 +5,20 @@ $ErrorActionPreference = 'Stop'
 function Assert($ok, $what) { if (-not $ok) { throw $what }; Write-Host "ok: $what" }
 
 # The stand-in has an accent in its path, as a user name may.
-$work = Join-Path $env:TEMP 'cyborgkitty-ñ'
+$work = Join-Path $env:TEMP 'spookycerberus-ñ'
 New-Item -ItemType Directory -Force $work | Out-Null
-$env:CYBORGKITTY_DATA = $work
-$p = Start-Process -Wait -PassThru "$App\CyborgKitty.exe" '--help'
+$env:SPOOKYCERBERUS_DATA = $work
+$p = Start-Process -Wait -PassThru "$App\SpookyCerberus.exe" '--help'
 Assert ($p.ExitCode -eq 0) "the launcher starts (exit $($p.ExitCode))"
 # Updates: Windows' own curl.exe reads a release (a local one: the GitHub API
 # limits requests per address) into the data folder, whose accent curl never sees.
-$releases = Join-Path $env:TEMP 'cyborgkitty-release'
+$releases = Join-Path $env:TEMP 'spookycerberus-release'
 New-Item -ItemType Directory -Force $releases | Out-Null
 '{"tag_name":"v99.0.0","html_url":"https://example.invalid","body":"","assets":[]}' | Set-Content "$releases\release.json"
-$env:CYBORGKITTY_UPDATE_URL = 'file:///' + ("$releases\release.json" -replace '\\', '/')
-$p = Start-Process -Wait -PassThru "$App\CyborgKitty.exe" '--check-update'
+$env:SPOOKYCERBERUS_UPDATE_URL = 'file:///' + ("$releases\release.json" -replace '\\', '/')
+$p = Start-Process -Wait -PassThru "$App\SpookyCerberus.exe" '--check-update'
 Assert ($p.ExitCode -eq 0) "the launcher looks for updates (exit $($p.ExitCode))"
-Remove-Item Env:CYBORGKITTY_UPDATE_URL
+Remove-Item Env:SPOOKYCERBERUS_UPDATE_URL
 $p = Start-Process -Wait -PassThru "$App\engine\psp_recomp.exe"
 Assert ($p.ExitCode -in 0, 1, 2) "the translator starts (exit $($p.ExitCode))"
 

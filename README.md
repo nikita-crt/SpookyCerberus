@@ -89,8 +89,12 @@ the GE command lists with Vulkan.
 
 > Linux only for now. You need CMake 3.20+, Ninja, a C++20 compiler, Vulkan, SDL2 and `glslangValidator`.
 > There is also a launcher (CMake `-DRENGOKU_LAUNCHER=ON`), in the style of Ocean Crab's and Cyborg Kitty's: it takes
-> your disc image and decrypted EBOOT, builds the game, plays the game's music and has a museum (History and your own
-> scans for now; models, sounds and text come once the `.fib` archive can be read, see `docs/MODEL_VIEWER_STUDY.md`).
+> your disc image and decrypted EBOOT, builds the game, plays the game's music and has a museum: History, every 3D
+> model (to turn around and export for Blender), the 50 cutscenes with their sound, and your own scans. The formats
+> are in `docs/formats/legohp.md`. Packaged, it is `SpookyCerberus-x86_64.AppImage` (Linux) or
+> `SpookyCerberus-Setup.exe` (Windows), from the
+> [releases](https://github.com/santiagoarce-rgb/SpookyCerberus/releases) once there is one: nothing from the game
+> is inside, it compiles your own copy.
 
 ### 1. Prepare your game files
 

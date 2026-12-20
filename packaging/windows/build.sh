@@ -3,15 +3,15 @@
 #
 # Cross-compiles with llvm-mingw, and carries the Windows build of that same
 # compiler so that players can compile their own copy of the game. Nothing from
-# the game is included. Makes CyborgKitty-windows.zip and, when makensis is on the
-# PATH, CyborgKitty-Setup.exe.
+# the game is included. Makes SpookyCerberus-windows.zip and, when makensis is on the
+# PATH, SpookyCerberus-Setup.exe.
 set -euo pipefail
 
 source_dir=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
 tools="$out/tools"
-app="$out/CyborgKitty"
+app="$out/SpookyCerberus"
 mkdir -p "$tools"
 
 LLVM=20261202
@@ -43,12 +43,12 @@ export PKG_CONFIG_LIBDIR="$ffmpeg/lib/pkgconfig" PKG_CONFIG_PATH=
 
 cmake -S "$source_dir" -B "$out/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_TOOLCHAIN_FILE="$source_dir/packaging/windows/llvm-mingw.cmake" -DLLVM_MINGW="$host" -DSDL2_MINGW="$sdl" \
-    -DFFMPEG_MINGW="$ffmpeg" -DSDL2_DIR="$sdl/x86_64-w64-mingw32/lib/cmake/SDL2" -DCYBORGKITTY_FFMPEG=ON \
-    -DPSPRECOMP_PROFILE=rengoku2 -DRENGOKU_LAUNCHER=ON -DPSPRECOMP_BUILD_TESTS=OFF
+    -DFFMPEG_MINGW="$ffmpeg" -DSDL2_DIR="$sdl/x86_64-w64-mingw32/lib/cmake/SDL2" -DSPOOKYCERBERUS_FFMPEG=ON \
+    -DPSPRECOMP_PROFILE=legohp -DRENGOKU_LAUNCHER=ON -DPSPRECOMP_BUILD_TESTS=OFF
 cmake --build "$out/build"
 rm -rf "$app"
 cmake --install "$out/build" --prefix "$app"
-"$host"/bin/x86_64-w64-mingw32-strip "$app/CyborgKitty.exe" "$app/engine/"*.exe
+"$host"/bin/x86_64-w64-mingw32-strip "$app/SpookyCerberus.exe" "$app/engine/"*.exe
 cp "$host"/x86_64-w64-mingw32/bin/{libc++,libunwind}.dll "$app/engine/"
 cp "$ffmpeg"/bin/{avcodec,avformat,avutil,swscale,swresample}-*.dll "$app/"
 # The game itself plays the music and the movies with FFmpeg too.
@@ -80,10 +80,10 @@ cp "$source_dir/LICENSE" "$source_dir/packaging/windows/THIRD_PARTY.md" "$app/li
 [ ! -f "$guest/LICENSE.TXT" ] || cp "$guest/LICENSE.TXT" "$app/licenses/llvm-mingw.txt"
 cp "$ffmpeg.src"/ffmpeg-*/COPYING.LGPLv2.1 "$app/licenses/ffmpeg.txt"
 
-(cd "$out" && rm -f CyborgKitty-windows.zip && cmake -E tar cf CyborgKitty-windows.zip --format=zip CyborgKitty)
+(cd "$out" && rm -f SpookyCerberus-windows.zip && cmake -E tar cf SpookyCerberus-windows.zip --format=zip SpookyCerberus)
 if command -v makensis >/dev/null; then
-    version=$(sed -n 's/^set(CYBORGKITTY_VERSION "\([^"]*\)").*/\1/p' "$source_dir/profiles/rengoku2/launcher/CMakeLists.txt")
-    makensis -V2 -DVERSION="$version" -DAPP="$app" -DOUT="$out/CyborgKitty-Setup.exe" "$source_dir/packaging/windows/installer.nsi"
+    version=$(sed -n 's/^set(SPOOKYCERBERUS_VERSION "\([^"]*\)").*/\1/p' "$source_dir/profiles/legohp/launcher/CMakeLists.txt")
+    makensis -V2 -DVERSION="$version" -DAPP="$app" -DOUT="$out/SpookyCerberus-Setup.exe" "$source_dir/packaging/windows/installer.nsi"
 else
     echo "No makensis: the installer was not made."
 fi
