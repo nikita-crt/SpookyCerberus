@@ -305,28 +305,130 @@ void style(float scale, const fs::path &font, const std::u32string &extra) {
     s.WindowPadding = {40, 32};
     s.FramePadding = {18, 10};
     s.ItemSpacing = {12, 12};
-    s.FrameRounding = 8;
+    s.FrameRounding = 5;  // a brick's corners: only a little round
+    s.GrabRounding = 4;
+    s.ScrollbarRounding = 4;
     s.ScaleAllSizes(scale);
-    // The tower's dusk purple, the A.D.A.M.'s gold, and the kitty's red robot eye.
-    const ImVec4 red{0.72f, 0.06f, 0.14f, 1.f};
-    s.Colors[ImGuiCol_WindowBg] = {0.07f, 0.06f, 0.10f, 1.f};
-    s.Colors[ImGuiCol_PopupBg] = {0.07f, 0.06f, 0.10f, 0.96f};
-    s.Colors[ImGuiCol_FrameBg] = {0.17f, 0.14f, 0.22f, 1.f};
-    s.Colors[ImGuiCol_PlotHistogram] = red;
+    // Toy-brick colours on Hogwarts' night: red buttons, yellow ticks and highlights, blue
+    // frames and lists. (The plain colours of toy bricks; no brand's logo or lettering.)
+    const ImVec4 red{0.79f, 0.10f, 0.04f, 1.f}, yellow{1.f, 0.80f, 0.f, 1.f}, blue{0.f, 0.33f, 0.75f, 1.f};
+    s.Colors[ImGuiCol_WindowBg] = {0.04f, 0.06f, 0.13f, 1.f};
+    s.Colors[ImGuiCol_ChildBg] = {0.03f, 0.05f, 0.11f, 0.6f};
+    s.Colors[ImGuiCol_PopupBg] = {0.04f, 0.06f, 0.13f, 0.97f};
+    s.Colors[ImGuiCol_Border] = {0.f, 0.33f, 0.75f, 0.45f};
+    s.Colors[ImGuiCol_FrameBg] = {0.05f, 0.16f, 0.36f, 1.f};
+    s.Colors[ImGuiCol_FrameBgHovered] = {0.06f, 0.24f, 0.50f, 1.f};
+    s.Colors[ImGuiCol_FrameBgActive] = {0.07f, 0.30f, 0.62f, 1.f};
+    s.Colors[ImGuiCol_PlotHistogram] = yellow;
     s.Colors[ImGuiCol_Button] = red;
-    s.Colors[ImGuiCol_ButtonHovered] = {0.86f, 0.14f, 0.22f, 1.f};
-    s.Colors[ImGuiCol_ButtonActive] = {0.55f, 0.04f, 0.10f, 1.f};
-    s.Colors[ImGuiCol_Header] = {0.32f, 0.24f, 0.40f, 0.6f};
-    s.Colors[ImGuiCol_HeaderHovered] = {0.40f, 0.30f, 0.50f, 0.8f};
-    s.Colors[ImGuiCol_HeaderActive] = {0.46f, 0.34f, 0.56f, 1.f};
-    s.Colors[ImGuiCol_CheckMark] = {0.95f, 0.78f, 0.35f, 1.f};
-    s.Colors[ImGuiCol_TitleBg] = {0.20f, 0.15f, 0.26f, 1.f};
-    s.Colors[ImGuiCol_TitleBgActive] = {0.30f, 0.20f, 0.38f, 1.f};
-    s.Colors[ImGuiCol_ScrollbarGrab] = {0.36f, 0.30f, 0.44f, 1.f};
-    s.Colors[ImGuiCol_NavCursor] = {0.95f, 0.78f, 0.35f, 1.f};
-    s.Colors[ImGuiCol_TextDisabled] = {0.66f, 0.62f, 0.72f, 1.f};
+    s.Colors[ImGuiCol_ButtonHovered] = {0.92f, 0.20f, 0.12f, 1.f};
+    s.Colors[ImGuiCol_ButtonActive] = {0.58f, 0.06f, 0.02f, 1.f};
+    s.Colors[ImGuiCol_Header] = {0.f, 0.33f, 0.75f, 0.55f};
+    s.Colors[ImGuiCol_HeaderHovered] = {0.f, 0.40f, 0.85f, 0.8f};
+    s.Colors[ImGuiCol_HeaderActive] = blue;
+    s.Colors[ImGuiCol_Tab] = {0.03f, 0.20f, 0.46f, 1.f};
+    s.Colors[ImGuiCol_TabHovered] = {0.f, 0.40f, 0.85f, 1.f};
+    s.Colors[ImGuiCol_TabSelected] = blue;
+    s.Colors[ImGuiCol_TabSelectedOverline] = yellow;
+    s.Colors[ImGuiCol_SliderGrab] = yellow;
+    s.Colors[ImGuiCol_SliderGrabActive] = {1.f, 0.90f, 0.40f, 1.f};
+    s.Colors[ImGuiCol_CheckMark] = yellow;
+    s.Colors[ImGuiCol_TitleBg] = {0.03f, 0.14f, 0.32f, 1.f};
+    s.Colors[ImGuiCol_TitleBgActive] = {0.f, 0.24f, 0.55f, 1.f};
+    s.Colors[ImGuiCol_ScrollbarGrab] = {0.f, 0.33f, 0.75f, 0.8f};
+    s.Colors[ImGuiCol_ScrollbarGrabHovered] = blue;
+    s.Colors[ImGuiCol_Separator] = {0.f, 0.33f, 0.75f, 0.5f};
+    s.Colors[ImGuiCol_TextSelectedBg] = {1.f, 0.80f, 0.f, 0.35f};
+    s.Colors[ImGuiCol_NavCursor] = yellow;
+    s.Colors[ImGuiCol_TextDisabled] = {0.66f, 0.72f, 0.84f, 1.f};
 }
 
+// Toy-brick studs along the top of the last item (a button), in its own colour, so it
+// looks like a brick. `count` 0: as many as fit.
+void studs(int count = 0) {
+    const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+    const float height = b.y - a.y, width = b.x - a.x;
+    if (height <= 0.f || width <= 0.f) return;
+    const float stud = std::clamp(height * 0.42f, 8.f, 26.f);   // across
+    const float rise = stud * 0.28f;                             // how far above the top
+    if (count <= 0) count = std::clamp(static_cast<int>(width / (stud * 2.2f)), 1, 8);
+    const ImGuiCol which = ImGui::IsItemActive() ? ImGuiCol_ButtonActive : ImGui::IsItemHovered() ? ImGuiCol_ButtonHovered : ImGuiCol_Button;
+    const ImVec4 base = ImGui::GetStyleColorVec4(which);
+    const ImU32 body = ImGui::GetColorU32(base);
+    const ImU32 shade = ImGui::GetColorU32(ImVec4(base.x * 0.62f, base.y * 0.62f, base.z * 0.62f, base.w));
+    const ImU32 shine = ImGui::GetColorU32(ImVec4(std::min(1.f, base.x + 0.25f), std::min(1.f, base.y + 0.25f), std::min(1.f, base.z + 0.25f), base.w));
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    const float gap = width / static_cast<float>(count);
+    for (int i = 0; i < count; ++i) {
+        const float x = a.x + gap * (static_cast<float>(i) + 0.5f) - stud * 0.5f;
+        draw->AddRectFilled({x, a.y - rise}, {x + stud, a.y + 2.f}, body, stud * 0.18f, ImDrawFlags_RoundCornersTop);
+        draw->AddRect({x, a.y - rise}, {x + stud, a.y + 2.f}, shade, stud * 0.18f, ImDrawFlags_RoundCornersTop, 1.f);
+        draw->AddLine({x + stud * 0.22f, a.y - rise + 2.f}, {x + stud * 0.62f, a.y - rise + 2.f}, shine, 1.5f);
+    }
+}
+
+// A toy brick filling [a, b): `colour` on top, a darker lower edge, studs along the top.
+void brick(ImDrawList *draw, ImVec2 a, ImVec2 b, ImU32 colour, float scale) {
+    const ImVec4 c = ImGui::ColorConvertU32ToFloat4(colour);
+    const ImU32 dark = ImGui::GetColorU32(ImVec4(c.x * 0.6f, c.y * 0.6f, c.z * 0.6f, c.w));
+    const ImU32 light = ImGui::GetColorU32(ImVec4(std::min(1.f, c.x + 0.2f), std::min(1.f, c.y + 0.2f), std::min(1.f, c.z + 0.2f), c.w));
+    const float round = 6.f * scale, edge = 7.f * scale;
+    const float stud = 22.f * scale, rise = 6.f * scale;
+    const int count = std::clamp(static_cast<int>((b.x - a.x) / (stud * 2.4f)), 2, 10);
+    const float gap = (b.x - a.x) / static_cast<float>(count);
+    for (int i = 0; i < count; ++i) {
+        const float x = a.x + gap * (static_cast<float>(i) + 0.5f) - stud * 0.5f;
+        draw->AddRectFilled({x, a.y - rise}, {x + stud, a.y + 2.f}, colour, 4.f * scale, ImDrawFlags_RoundCornersTop);
+        draw->AddRect({x, a.y - rise}, {x + stud, a.y + 2.f}, dark, 4.f * scale, ImDrawFlags_RoundCornersTop, 1.f);
+        draw->AddLine({x + stud * 0.2f, a.y - rise + 2.f * scale}, {x + stud * 0.6f, a.y - rise + 2.f * scale}, light, 2.f * scale);
+    }
+    draw->AddRectFilled(a, b, dark, round);
+    draw->AddRectFilled(a, {b.x, b.y - edge}, colour, round);
+    draw->AddLine({a.x + round, a.y + 1.5f * scale}, {b.x - round, a.y + 1.5f * scale}, light, 1.5f * scale);
+}
+
+
+// LEGO Harry Potter's music: loose ATRAC3plus files in USRDIR/music, named by the
+// developers ("privit_drive.at3"). Titles for the list, in the files' order.
+std::vector<MusicTrack> loose_music(const fs::path &folder) {
+    static const std::pair<const char *, const char *> kTitles[] = {
+        {"hp_title", "Title theme"},
+        {"harrys_wondrous_world", "Harry's Wondrous World"},
+        {"privit_drive", "Privet Drive"},
+        {"diagon_ally", "Diagon Alley"},
+        {"gringots", "Gringotts"},
+        {"knockturn", "Knockturn Alley"},
+        {"station", "The station"},
+        {"hogwarts", "Hogwarts"},
+        {"learn_to_fly", "Learning to fly"},
+        {"potionclass", "Potions class"},
+        {"troll", "The troll"},
+        {"hp_quidich", "Quidditch"},
+        {"libray_restricted_section", "The Restricted Section"},
+        {"fluffy_harp", "Fluffy's harp"},
+        {"devils_snare_flying_keys", "Devil's Snare and the flying keys"},
+        {"chess", "Wizard's chess"},
+        {"forbiddenforest", "The Forbidden Forest"},
+        {"voldermort", "Voldemort"},
+        {"boss_duelingballisk", "Boss: the Basilisk"},
+    };
+    std::vector<MusicTrack> tracks;
+    std::error_code error;
+    std::vector<fs::path> files;
+    for (const fs::directory_entry &entry : fs::directory_iterator(folder, error))
+        if (entry.path().extension() == ".at3" || entry.path().extension() == ".AT3") files.push_back(entry.path());
+    std::sort(files.begin(), files.end());
+    for (const auto &[stem, title] : kTitles)  // the known ones in story order
+        for (const fs::path &file : files)
+            if (file.stem() == stem) tracks.push_back({-1, title, stem, file});
+    for (const fs::path &file : files)  // anything else, by its own name
+        if (std::none_of(tracks.begin(), tracks.end(), [&](const MusicTrack &track) { return track.file == file; }))
+            tracks.push_back({-1, file.stem().string(), file.stem().string(), file});
+    return tracks;
+}
+
+// How [Launcher] MusicTrack names a track: its file's name, or its number in the archive.
+std::string track_setting(const MusicTrack &track) { return track.file.empty() ? std::to_string(track.number) : track.code; }
 
 class Window {
 public:
@@ -518,7 +620,7 @@ private:
     bool open_notes_{};
 
     // The XMB look: decoded once, on a thread; textures made when the window opens.
-    // Rengoku II's disc has PIC1 and ICON0 only; ICON1.PMF and SND0.AT3 are used when a disc has them.
+    // LEGO Harry Potter's disc has PIC1 and ICON0; ICON1.PMF and SND0.AT3 are used when a disc has them.
     std::unique_ptr<Mixer> mixer_;
     std::future<void> media_job_;
     bool media_loaded_{};
@@ -680,10 +782,10 @@ void Window::eboot_help() {
     item("1.", "Install PPSSPP from ppsspp.org (any recent version) and open it.");
     item("2.", "Open Settings > Tools > Developer tools, and tick \"Dump decrypted EBOOT.BIN on game boot\".");
     item("3.", "Go back to the games list, open the same .iso you gave SpookyCerberus, and wait until the game's first "
-               "screen shows (the Konami logo is enough). Close PPSSPP.");
+               "screen shows (the language choice is enough). Close PPSSPP.");
     item("4.", "Back here, press Look again. SpookyCerberus copies the file and moves on.");
     ImGui::Dummy({0, 4 * scale_});
-    ImGui::TextWrapped("PPSSPP saves it as ULUS10127.BIN in its memory stick folder, under PSP/SYSTEM/DUMP. "
+    ImGui::TextWrapped("PPSSPP saves it as ULUS10500.BIN in its memory stick folder, under PSP/SYSTEM/DUMP. "
                        "SpookyCerberus looks in:");
     for (const fs::path &folder : dump_folders()) {
         ImGui::Bullet();
@@ -692,11 +794,11 @@ void Window::eboot_help() {
     }
     ImGui::TextWrapped("If Look again does not find it, your PPSSPP keeps its memory stick somewhere else (a portable "
                        "copy keeps it in the \"memstick\" folder next to PPSSPP; PPSSPP shows the folder in Settings > "
-                       "System). Press Choose file and pick ULUS10127.BIN there.");
+                       "System). Press Choose file and pick ULUS10500.BIN there.");
     ImGui::Dummy({0, 4 * scale_});
     ImGui::TextWrapped("Already decrypted it another way (an EBOOT.ELF from pspdecrypt, PRXdecrypter on a PSP...)? "
                        "Press Choose file and pick it: the name does not matter, only what is inside.");
-    ImGui::TextDisabled("It must be the USA version (ULUS-10127). The EBOOT.BIN inside the .iso does not work: it is "
+    ImGui::TextDisabled("It must be the USA version (ULUS-10500). The EBOOT.BIN inside the .iso does not work: it is "
                         "the encrypted one.");
     ImGui::Dummy({0, 6 * scale_});
     if (ImGui::Button("Get PPSSPP")) open_url("https://www.ppsspp.org/download/");
@@ -886,15 +988,20 @@ void Window::load_media() {
         } catch (const std::exception &e) {
             std::cerr << "[media] " << e.what() << std::endl;
         }
+        if (tracks_.empty()) tracks_ = loose_music(folder / "USRDIR" / "music");
         if (fs::exists(folder / "SND0.AT3")) tracks_.insert(tracks_.begin(), MusicTrack{-1, "PSP menu theme", ""});
         track_ = 0u;
+        for (std::size_t i = 0u; i < tracks_.size(); ++i)  // the game's title theme, unless another was picked
+            if (tracks_[i].code == "hp_title") track_ = i;
         shuffle_ = wanted == "shuffle" && tracks_.size() > 1u;
         if (shuffle_) track_ = random_track();
         for (std::size_t i = 0u; i < tracks_.size(); ++i)
-            if (std::to_string(tracks_[i].number) == wanted) track_ = i;
+            if (track_setting(tracks_[i]) == wanted) track_ = i;
         if (track_ < tracks_.size()) {
             const MusicTrack &track = tracks_[track_];
-            if (track.number < 0) {
+            if (!track.file.empty()) {
+                music_ = decode_music(track.file);
+            } else if (track.number < 0) {
                 music_ = decode_music(folder / "SND0.AT3");
             } else if (const ArchiveEntry *entry = archive_->find(track.number)) {
                 music_ = decode_music(archive_->read(*entry));
@@ -990,6 +1097,7 @@ void Window::play_track(std::size_t index) {
     if (shuffle_) std::cout << "[music] Shuffle: " << tracks_[index].title << std::endl;
     GameArchive *archive = archive_.get();
     track_job_ = std::async(std::launch::async, [track = tracks_[index], folder = psp_game(), archive] {
+        if (!track.file.empty()) return decode_music(track.file);
         if (track.number < 0) return decode_music(folder / "SND0.AT3");
         const ArchiveEntry *entry = archive != nullptr ? archive->find(track.number) : nullptr;
         return entry != nullptr ? decode_music(archive->read(*entry)) : std::vector<float>{};
@@ -1090,7 +1198,7 @@ void Window::music_controls() {
                     shuffle_ = false;
                     music_on_ = true;
                     set_launcher_setting(where_, "Music", "true");
-                    set_launcher_setting(where_, "MusicTrack", std::to_string(tracks_[i].number));
+                    set_launcher_setting(where_, "MusicTrack", track_setting(tracks_[i]));
                     play_track(i);
                 }
             ImGui::EndCombo();
@@ -1114,7 +1222,7 @@ void Window::header() {
     ImGui::PopFont();
     ImGui::SameLine();
     ImGui::TextDisabled(SPOOKYCERBERUS_VERSION);
-    ImGui::TextDisabled("Rengoku II: The Stairway to H.E.A.V.E.N., native on your computer");
+    ImGui::TextDisabled("LEGO Harry Potter: Years 1-4, native on your computer");
     if (icon != nullptr) ImGui::EndGroup();
 }
 
@@ -1478,7 +1586,7 @@ void Window::museum_page() {
     background();
     const ImGuiViewport *view = ImGui::GetMainViewport();
     ImGui::GetBackgroundDrawList()->AddRectFilled(view->Pos, {view->Pos.x + view->Size.x, view->Pos.y + view->Size.y},
-                                                  IM_COL32(10, 8, 20, 210));
+                                                  IM_COL32(4, 8, 22, 200));
     ImGui::SetNextWindowPos(view->Pos);
     ImGui::SetNextWindowSize(view->Size);
     ImGui::SetNextWindowBgAlpha(0.f);
@@ -1496,7 +1604,7 @@ void Window::museum_page() {
     };
     const bool disc = archive_ != nullptr;
     const Room rooms[] = {
-        {"History", "The story of Rengoku II: how it was made, its debt to Dante's Purgatory, and how it was received.", &history_open_, true},
+        {"History", "The story of LEGO Harry Potter: Years 1-4: two studios, four years at Hogwarts, and the PSP version the remaster left behind.", &history_open_, true},
         {"Models", "Every 3D model and level: the robots' parts, the bosses, the items and the tower's floors, to turn around and export for Blender.", &models_open_, disc},
         {"Sounds", "A sound test: the game's music and every sound effect, to hear and save.", &sounds_open_, disc},
         {"Text", "Every line of text in five languages: the dialogue, the tutorial, the parts, the manual and the story's scripts.", &texts_open_, disc},
@@ -1509,24 +1617,38 @@ void Window::museum_page() {
     const float width = ImGui::GetContentRegionAvail().x;
     const int columns = width > 900 * scale_ ? 3 : 2;
     const float card_w = (width - pad * static_cast<float>(columns - 1)) / static_cast<float>(columns), card_h = 108 * scale_;
-    int column = 0;
+    int column = 0, shown_rooms = 0;
+    ImGui::Dummy({0, 6 * scale_});  // room for the studs
     for (const Room &room : rooms) {
         if (!room.shown) continue;
+        if (column == 0 && shown_rooms > 0) ImGui::Dummy({0, 4 * scale_});
         if (column > 0) ImGui::SameLine();
         ImGui::PushID(room.name);
         const ImVec2 corner = ImGui::GetCursorScreenPos();
         if (ImGui::InvisibleButton("room", {card_w, card_h})) *room.open = true;
         const bool hot = ImGui::IsItemHovered() || ImGui::IsItemFocused();
         ImDrawList *draw = ImGui::GetWindowDrawList();
-        draw->AddRectFilled(corner, {corner.x + card_w, corner.y + card_h}, hot ? IM_COL32(70, 36, 52, 240) : IM_COL32(40, 22, 36, 230), 10.f * scale_);
-        if (hot) draw->AddRect(corner, {corner.x + card_w, corner.y + card_h}, IM_COL32(255, 120, 90, 255), 10.f * scale_, 0, 2.f);
+        // Each room a toy brick, in turn red, blue, yellow and green; lighter under the pointer.
+        struct Paint {
+            ImU32 brick, hot, title, text;
+        };
+        static constexpr Paint kPaints[] = {
+            {IM_COL32(201, 26, 9, 235), IM_COL32(232, 52, 30, 245), IM_COL32(255, 255, 255, 255), IM_COL32(255, 222, 214, 255)},
+            {IM_COL32(0, 85, 191, 235), IM_COL32(20, 110, 225, 245), IM_COL32(255, 255, 255, 255), IM_COL32(214, 230, 255, 255)},
+            {IM_COL32(242, 196, 0, 240), IM_COL32(255, 214, 40, 250), IM_COL32(40, 28, 0, 255), IM_COL32(70, 52, 8, 255)},
+            {IM_COL32(35, 120, 65, 235), IM_COL32(48, 150, 82, 245), IM_COL32(255, 255, 255, 255), IM_COL32(214, 245, 222, 255)},
+        };
+        const Paint &paint = kPaints[shown_rooms++ % 4];
+        brick(draw, corner, {corner.x + card_w, corner.y + card_h}, hot ? paint.hot : paint.brick, scale_);
+        if (hot) draw->AddRect({corner.x - 2.f, corner.y - 2.f}, {corner.x + card_w + 2.f, corner.y + card_h + 2.f}, IM_COL32(255, 255, 255, 200),
+                               7.f * scale_, 0, 2.f);
         const float inset = 16 * scale_;
         if (step_font != nullptr) ImGui::PushFont(step_font);
-        draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), {corner.x + inset, corner.y + inset * 0.7f}, IM_COL32(255, 255, 255, 255), room.name);
+        draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), {corner.x + inset, corner.y + inset * 0.7f}, paint.title, room.name);
         const float title_h = ImGui::GetFontSize();
         if (step_font != nullptr) ImGui::PopFont();
         draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), {corner.x + inset, corner.y + inset * 0.7f + title_h + 6 * scale_},
-                      IM_COL32(205, 185, 195, 255), room.about, nullptr, card_w - inset * 2.f);
+                      paint.text, room.about, nullptr, card_w - inset * 2.f);
         ImGui::PopID();
         column = (column + 1) % columns;
     }
@@ -2760,7 +2882,7 @@ void Window::history_page() {
     ImGui::SameLine();
     if (step_font != nullptr) ImGui::PushFont(step_font);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Rengoku II: The Stairway to H.E.A.V.E.N.");
+    ImGui::TextUnformatted("LEGO Harry Potter: Years 1-4");
     if (step_font != nullptr) ImGui::PopFont();
     const auto &chapters = history_chapters();
 
@@ -3020,11 +3142,11 @@ void Window::frame() {
         if (ImGui::Button("Cancel")) worker_.progress.cancel = true;
     } else if (need_ == Need::Disc) {
         step("1. Choose your game");
-        ImGui::TextWrapped("The disc image (.iso) of your own copy of Rengoku II: The Stairway to H.E.A.V.E.N. for "
-                           "PSP, USA version (ULUS-10127). You can also drop it on this window. If the DLC folder "
-                           "(ULUS10127_DATA0000) is next to the .iso, it comes along.");
+        ImGui::TextWrapped("The disc image (.iso) of your own copy of LEGO Harry Potter: Years 1-4 for PSP, USA "
+                           "version (ULUS-10500). You can also drop it on this window.");
         ImGui::BeginDisabled(picking);
         if (ImGui::Button("Choose .iso", button)) browse("Choose your game", "*.iso *.ISO");
+        studs();
         ImGui::EndDisabled();
         terminal_help("--disc /path/to/game.iso");
     } else if (need_ == Need::Executable) {
@@ -3043,6 +3165,7 @@ void Window::frame() {
         }
         ImGui::SameLine();
         if (ImGui::Button("Choose file", button)) browse("Choose the decrypted EBOOT", "*.BIN *.ELF *.bin *.elf");
+        studs();
         ImGui::EndDisabled();
         terminal_help("--eboot /path/to/EBOOT.BIN");
     } else if (need_ == Need::Build) {
@@ -3054,8 +3177,10 @@ void Window::frame() {
             message_.clear();
             worker_.run([this](Progress &progress) { build_game(where_, progress); });
         }
+        studs();
     } else {
         if (ImGui::Button("Play", button)) play_ = true;
+        studs();
         ImGui::SetItemDefaultFocus();
         if (!movies_.empty()) {
             ImGui::SameLine();
@@ -3063,6 +3188,7 @@ void Window::frame() {
             ImGui::SetItemTooltip("Every movie in the game: the story, the other languages and the trailers.");
         }
         if (ImGui::Button("Museum", {button.x, 0})) museum_open_ = true;
+        studs();
         ImGui::SetItemTooltip("The game's story, every model and level, every picture and movie.");
         ImGui::TextDisabled("In the game, F1 opens the settings.");
     }
