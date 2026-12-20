@@ -17,7 +17,7 @@ else()
     set(LAUNCHER_PLATFORM platform_linux.cpp)
 endif()
 # The launcher's own version (the engine keeps Ocean Crab's OCEANCRAB_VERSION).
-set(SPOOKYCERBERUS_VERSION "0.1.0")  # shown by the launcher and compared with releases
+set(SPOOKYCERBERUS_VERSION "0.2.0")  # shown by the launcher and compared with releases
 # Where "Check for updates" looks: a GitHub repository (owner/name), or "off".
 set(SPOOKYCERBERUS_UPDATE_REPO "santiagoarce-rgb/SpookyCerberus" CACHE STRING "GitHub repository the launcher updates from (off: no updates)")
 add_executable(SpookyCerberus main.cpp setup.cpp iso_image.cpp update.cpp media.cpp fmv.cpp history.cpp archive.cpp catalog.cpp collection.cpp sounds.cpp program_text.cpp texts.cpp textures.cpp lz.cpp gmo.cpp fib.cpp fnmdl.cpp models.cpp ${LAUNCHER_PLATFORM})

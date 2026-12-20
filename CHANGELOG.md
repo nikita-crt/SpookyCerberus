@@ -3,7 +3,7 @@
 Spooky Cerberus is forked from Cyborg Kitty: from 0.3.0 (Cyborg Kitty) down, the entries are Cyborg Kitty's, and from
 0.80.2 down, Ocean Crab's.
 
-## Unreleased
+## 0.2.0 (Spooky Cerberus)
 
 **Reaches gameplay**: New Game plays the opening cutscene and the first level, Privet Drive, can be played.
 - New Game no longer freezes: the game stops a worker thread by spinning until it answers, and the translated loop never
