@@ -3,7 +3,7 @@
 // folder (~/.local/share/spookycerberus, %LOCALAPPDATA%\\SpookyCerberus, or SPOOKYCERBERUS_DATA):
 //   game/    the disc's files and the decrypted executable
 //   build/   the compiled game, game-<key>.so (or .dll)
-//   memstick/ the PSP's memory stick: saves, and the DLC (PSP/SAVEDATA/ULUS10127_DATA0000)
+//   memstick/ the PSP's memory stick: saves, and the DLC (PSP/SAVEDATA/ULUS10500_DATA0000)
 // <key> covers everything the compiled code depends on, so an update of the
 // launcher recompiles only when the translated code would change. Compiled
 // pieces are kept until the end: closing the launcher half way loses nothing.
@@ -53,7 +53,7 @@ private:
 };
 
 // These throw std::runtime_error with a message for the player.
-// import_disc also copies the DLC, when a ULUS10127_DATA0000 folder sits next to the disc image.
+// import_disc also copies the DLC, when a ULUS10500_DATA0000 folder sits next to the disc image.
 void import_disc(const Locations &where, const std::filesystem::path &iso, Progress &progress);
 void import_executable(const Locations &where, const std::filesystem::path &file);
 void build_game(const Locations &where, Progress &progress);
