@@ -1,6 +1,7 @@
 # SpongeBob's Truth or Square (PSP) — file formats
 
-> Rengoku II's formats (Cyborg Kitty) are in [rengoku2.md](rengoku2.md). The rest of this folder is Ocean Crab's.
+> **LEGO Harry Potter's formats (Spooky Cerberus) are in [legohp.md](legohp.md).** Rengoku II's (Cyborg Kitty) are in
+> [rengoku2.md](rengoku2.md). The rest of this folder is Ocean Crab's.
 
 What Ocean Crab knows about the files on the PSP disc (`ULUS-10478`), written down so they outlive the code. Everything here was
 worked out by reading the files and the game's own code, and every format listed is read (and some written) by Ocean Crab:

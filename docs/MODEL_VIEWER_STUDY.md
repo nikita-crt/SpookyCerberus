@@ -1,7 +1,9 @@
 # Estudio: visor de modelos de Spooky Cerberus
 
 Qué hace falta para tener en el launcher un visor de modelos y niveles como el de Ocean Crab y Cyborg Kitty.
-Estado: **estudio** (2026-12-19), nada implementado todavía.
+Estado (2026-12-19, tarde): **pasos 1, 2 y 5 hechos en parte.** El launcher lee el `.fib` (`launcher/fib.cpp`, descompresor
+copiado de la rutina del juego en `0x088F7E9C`), encuentra los nombres de 854 modelos y los muestra con sus texturas
+(`launcher/fnmdl.cpp`). Los formatos están en `docs/formats/legohp.md`; este documento queda como el estudio original.
 
 ## El motor: TT Fusion
 
