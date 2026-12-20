@@ -117,6 +117,9 @@ struct Target {
     std::uint32_t address{};
     std::uint32_t logical_width{kReferenceWidth};
     std::uint32_t logical_height{kReferenceHeight};
+    // Shown on screen at least once: a double-buffered game draws into the one that is not
+    // shown this frame, and that one is still a whole screen, whatever its scissor says.
+    bool displayed{};
     GpuImage color{};      // single-sample: what textures, copies and the window read
     GpuImage msaa_color{};  // with MSAA: drawn into, resolved to color at the end of each pass
     GpuImage snapshot{};
@@ -3794,12 +3797,14 @@ void ge_gpu_backend_record_draw(const GeGpuDrawDescriptor &draw) noexcept {
         std::string error;
         if (!ensure_target(s, target, error) && !error.empty())
             runtime_log_error("vulkan framebuffer target", error);
-        const std::uint32_t logical_width = target == s.display_framebuffer
+        const Target *known = find_target(s, target);
+        const bool screen = target == s.display_framebuffer || (known != nullptr && known->displayed);
+        const std::uint32_t logical_width = screen
             ? s.display_logical_width
             : std::max<std::uint32_t>(1u, draw.framebuffer_stride != 0u
                   ? draw.framebuffer_stride
                   : static_cast<std::uint32_t>(std::max(1, draw.scissor_x1 + 1)));
-        const std::uint32_t logical_height = target == s.display_framebuffer
+        const std::uint32_t logical_height = screen
             ? s.display_logical_height
             : static_cast<std::uint32_t>(std::max(1, draw.scissor_y1 + 1));
         note_logical_size(s, target, logical_width, logical_height);
@@ -4129,6 +4134,7 @@ void ge_gpu_backend_set_display_framebuffer(std::uint32_t address, std::uint32_t
     if (!ensure_target(s, s.display_framebuffer, error) && !error.empty())
         runtime_log_error("vulkan display framebuffer", error);
     note_logical_size(s, s.display_framebuffer, s.display_logical_width, s.display_logical_height);
+    if (Target *shown = find_target(s, s.display_framebuffer); shown != nullptr) shown->displayed = true;
 }
 
 void ge_gpu_backend_display_logical_size(std::uint32_t &width, std::uint32_t &height) noexcept {
