@@ -1727,3 +1727,19 @@ Puntos 2 y 3 del plan de preservación. Todo en `launcher/archive.*` (+ páginas
   solo lectura). Test `test_vfpu_control_registers`. Corpus regenerado: solo cambian las 85 líneas de `mfv/mtv` (7 unidades).
   Cuadro 3000 del hub idéntico byte a byte a antes; `hasta_nivel9.bin` corre completo.
 
+## 2026-12-19 — 🧙 Spooky Cerberus llega a gameplay (pedido del usuario)
+
+- **Congelado tras New Game**: `0x088B0BB4` detiene un hilo trabajador (pone "por favor para" en `0x089DC864` y espera
+  en `0x089DC860`). El bucle traducido nunca llegaba a un punto de despacho y el hilo 7 no corría. Hook
+  `legohp_stop_worker` (`legohp_kernel.inc`, `busywait`): cede el turno mientras el original esperaría, y luego ejecuta el
+  original traducido (`Runtime::function_at`). La película `y1_mainintro.fmv` se reproduce completa y luego se carga
+  Privet Drive.
+- **Nivel "con zoom" y estirado**: no era la cámara. La proyección (`Camera_Top`, `xscale 4.285`, `yscale 7.562`, near 3,
+  far 220, en el objeto `0x09183F24` de esta corrida) es la del juego. Pista: el HUD usa una ortográfica correcta con
+  coordenadas en píxeles y aun así salía estirado. Causa: `ge_gpu_backend_vulkan.cpp` tomaba el tamaño lógico del búfer
+  de atrás (el que no se muestra este cuadro) de `scissor_y1 + 1` del último dibujo, y el HUD de los niveles recorta a
+  16×16 (`0x0059A0-0x0095AF`, etc.): la pantalla pasaba a 480×38. Ahora un `Target` que se mostró alguna vez (`displayed`)
+  usa siempre el tamaño de la pantalla. **Bug genérico** (Ocean Crab y Cyborg Kitty tienen el mismo código; no se tocaron).
+- Diagnóstico: `PSPRECOMP_GE_VIEWPORT_LOG`, `PSPRECOMP_FIND_FLOATS=<v,...>@<cuadro>`, `PSPRECOMP_DUMP_FLOATS=<dir>:<n>`.
+- Probado en headless: Harry camina con el stick y junta studs (1 000 → 1 390); tutorial, Dudley, Petunia, HUD y minimapa
+  en su sitio. Solo se probaron los primeros minutos.

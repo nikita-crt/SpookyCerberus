@@ -3,6 +3,16 @@
 Spooky Cerberus is forked from Cyborg Kitty: from 0.3.0 (Cyborg Kitty) down, the entries are Cyborg Kitty's, and from
 0.80.2 down, Ocean Crab's.
 
+## Unreleased
+
+**Reaches gameplay**: New Game plays the opening cutscene and the first level, Privet Drive, can be played.
+- New Game no longer freezes: the game stops a worker thread by spinning until it answers, and the translated loop never
+  let that thread run. A hook now hands the turn over while it waits.
+- The levels no longer look zoomed in and stretched: the Vulkan renderer took the size of the back buffer from the scissor
+  of its last draw, and the level's HUD draws with 16×16 scissors, so a 480×272 screen was treated as 480×38.
+- Diagnostics: `PSPRECOMP_GE_VIEWPORT_LOG` (each new viewport/projection), `PSPRECOMP_FIND_FLOATS` and
+  `PSPRECOMP_DUMP_FLOATS` (look for a number in the game's memory).
+
 ## 0.1.0 (Spooky Cerberus)
 
 LEGO Harry Potter: Years 1-4 (PSP, `ULUS-10500`) boots to its menus.

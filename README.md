@@ -7,7 +7,7 @@
 **LEGO Harry Potter: Years 1-4** (PSP · `ULUS-10500`), on its way to running natively on PC.<br>
 The game's MIPS code is translated to C++ ahead of time and compiled for your CPU. No emulator, no JIT.
 
-![Status](https://img.shields.io/badge/status-boots%20to%20the%20menus-orange)
+![Status](https://img.shields.io/badge/status-reaches%20gameplay-yellow)
 ![Platform](https://img.shields.io/badge/platform-Linux-informational)
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
 ![Vulkan](https://img.shields.io/badge/graphics-Vulkan-AC162C?logo=vulkan&logoColor=white)
@@ -56,9 +56,9 @@ Everything specific to LEGO Harry Potter lives in `profiles/legohp`. Ocean Crab 
 | Double buffering where the game flips after the VBlank | ✅ |
 | Language select, autosave notice, legal screen, game select (Hogwarts in 3D) | ✅ |
 | Memory stick: free space check (GETSIZE), autoload and autosave | ✅ |
-| Intro movie (`.fmv`, decoded by the game itself and drawn by the GE) | 🚧 |
-| **Freezes on the loading screen after New Game** | 🚧 next |
-| The rest of the game | 🔜 |
+| Intro movie (`.fmv`, decoded by the game itself and drawn by the GE) | ✅ |
+| New Game: the first level (Privet Drive) is playable, Harry walks and collects studs | ✅ |
+| The rest of the game (only the first minutes have been tried) | 🔜 |
 
 ## Screenshots
 
@@ -66,6 +66,10 @@ Everything specific to LEGO Harry Potter lives in `profiles/legohp`. Ocean Crab 
   <img src="docs/assets/screenshots/language.png" width="32%" alt="Language select: English, Français, Español">
   <img src="docs/assets/screenshots/autosave.png" width="32%" alt="The autosave notice, a purple scroll with golden corners">
   <img src="docs/assets/screenshots/game-select.png" width="32%" alt="Game 1 and Game 2, New Game, in front of Hogwarts at night">
+</p>
+<p align="center">
+  <img src="docs/assets/screenshots/privet-drive.png" width="49%" alt="Privet Drive: Harry, Dudley and Aunt Petunia in the Dursleys' house, with the tutorial text about moving">
+  <img src="docs/assets/screenshots/privet-drive-walk.png" width="49%" alt="Harry walking down the Dursleys' hallway, 1,000 studs on the counter">
 </p>
 <p align="center">
   <img src="docs/assets/screenshots/launcher.png" width="49%" alt="The launcher: Spooky Cerberus's logo, a red Build button with toy-brick studs, the game's music">
