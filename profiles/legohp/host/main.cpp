@@ -72,7 +72,7 @@ std::filesystem::path native_executable_directory(const char *argv0) {
 BootstrapPaths resolve_bootstrap_paths(int argc, char **argv,
                                        const std::filesystem::path &exe_dir) {
     BootstrapPaths paths;
-    paths.eboot = exe_dir / "original" / "ULUS10127_EBOOT.ELF";
+    paths.eboot = exe_dir / "original" / "ULUS10500_EBOOT.ELF";
     // Base containing PSP_GAME/ — translate_path() appends the PSP-relative path,
     // so "umd0:/PSP_GAME/USRDIR/movies/x.bik" resolves to <root>/PSP_GAME/USRDIR/movies/x.bik.
     paths.game_root = exe_dir / "original";

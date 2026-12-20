@@ -221,8 +221,50 @@ void register_legohp_misc_hle(psprecomp::Runtime &rt) {
     rt.register_hle("sceUtility", 0xF9E0008Cu, ok);  // sceUtilityScreenshotContStart
 }
 
+// --- Busy-waits the scheduler cannot see ---------------------------------------
+//
+// The threads here take turns (one runs until it blocks or the scheduler steps in at a
+// dispatch boundary). A wait loop that the translator turned into a closed loop inside one
+// function never reaches such a boundary, so the thread it waits for never runs: the game
+// freezes. Each hook below replaces one such function: while the original would spin it
+// gives the turn away and tries again later; once there is nothing to wait for it runs the
+// original translated function unchanged.
+namespace busywait {
+
+// 0x088B0BB4 stops a worker thread when its last user lets go (after New Game, as the
+// opening cutscene starts): count - 1, and at 0 (unless state bit 8 says it is already
+// gone) "please stop" = 1, wait for the worker's "stopped" flag, then wait for the thread
+// to end (0x08927B18) and free its two buffers. The worker never got to see "please stop".
+constexpr std::uint32_t kStopWorker = 0x088B0BB4u;
+constexpr std::uint32_t kUsers = 0x089DC858u;       // u32: users left
+constexpr std::uint32_t kStopped = 0x089DC860u;     // u32: set by the worker once it stops
+constexpr std::uint32_t kPleaseStop = 0x089DC864u;  // u32: set here
+constexpr std::uint32_t kState = 0x089DC91Cu;       // bit 8: no worker to stop
+psprecomp::Runtime::RecompiledFunction original_stop_worker = nullptr;
+
+void stop_worker(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
+    psprecomp::GuestMemory &mem = rt.memory();
+    const bool last_user = mem.load32(kUsers) == 1u;
+    const bool has_worker = (mem.load32(kState) & 8u) == 0u;
+    if (last_user && has_worker && mem.load32(kStopped) == 0u && !g_host_call_active) {
+        mem.store32(kPleaseStop, 1u);
+        ctx.pc = kStopWorker;  // come back to the start: nothing was changed but the request
+        yield_current_thread(rt, ctx);
+        return;
+    }
+    ctx.pc = kStopWorker;
+    original_stop_worker(rt, ctx);
+}
+
+void install(psprecomp::Runtime &rt) {
+    original_stop_worker = rt.function_at(kStopWorker);
+    if (original_stop_worker != nullptr) rt.register_function(kStopWorker, &stop_worker, "legohp_stop_worker");
+}
+}  // namespace busywait
+
 void register_legohp_kernel_hle(psprecomp::Runtime &rt) {
     register_lwmutex_hle(rt);
     register_legohp_thread_hle(rt);
     register_legohp_misc_hle(rt);
+    busywait::install(rt);
 }

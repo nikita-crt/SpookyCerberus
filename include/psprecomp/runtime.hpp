@@ -85,6 +85,9 @@ public:
     // Whether an HLE function is registered for that import (bring-up of a new game).
     [[nodiscard]] bool has_hle(std::string_view library, std::uint32_t nid) const;
     [[nodiscard]] bool has_function(std::uint32_t address) const;
+    // The function that runs at `address` now (nullptr if none): lets a host override keep
+    // the translated original and call it.
+    [[nodiscard]] RecompiledFunction function_at(std::uint32_t address) const noexcept { return lookup_function(address); }
     [[nodiscard]] std::size_t function_count() const noexcept;
 
     void set_game_root(std::filesystem::path root);
