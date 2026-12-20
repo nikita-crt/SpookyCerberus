@@ -2791,6 +2791,46 @@ void entity_draw_distance_tick(psprecomp::Runtime &rt) {
 // setting from Ocean Crab is ignored. Real 60 fps would need in-between frames.
 constexpr std::uint32_t kFrameInterval = 0x08AB15E8u;
 
+// PSPRECOMP_FIND_FLOATS=<value,value,...>@<frame>: once, at that presented frame, list the
+// guest floats within 0.5% of each value (to find where the engine keeps a number).
+void find_floats_tick(psprecomp::Runtime &rt) {
+    static const char *spec = std::getenv("PSPRECOMP_FIND_FLOATS");
+    static bool done = false;
+    if (spec == nullptr || done) return;
+    const char *at = std::strchr(spec, '@');
+    if (at == nullptr || frame_present_count < std::strtoull(at + 1, nullptr, 10)) return;
+    done = true;
+    // PSPRECOMP_DUMP_FLOATS=<addr>:<count>: also print that many words from there, as floats.
+    if (const char *dump = std::getenv("PSPRECOMP_DUMP_FLOATS"); dump != nullptr) {
+        char *end = nullptr;
+        const std::uint32_t from = static_cast<std::uint32_t>(std::strtoul(dump, &end, 0));
+        const std::uint32_t count = *end == ':' ? static_cast<std::uint32_t>(std::strtoul(end + 1, nullptr, 0)) : 64u;
+        for (std::uint32_t i = 0u; i < count; ++i) {
+            const std::uint32_t bits = rt.memory().load32(from + i * 4u);
+            float v;
+            std::memcpy(&v, &bits, 4u);
+            std::fprintf(stderr, "[dump-floats] %08X %08X %g\n", from + i * 4u, bits, v);
+        }
+    }
+    constexpr std::uint32_t kStart = 0x08804000u, kSize = 0x0A000000u - kStart;
+    const std::uint8_t *ram = rt.memory().raw_pointer(kStart, kSize);
+    for (const char *q = spec; ram != nullptr && q < at;) {
+        char *end = nullptr;
+        const float wanted = std::strtof(q, &end);
+        if (end == q) break;
+        int hits = 0;
+        for (std::uint32_t off = 0u; off + 4u <= kSize && hits < 30; off += 4u) {
+            float v;
+            std::memcpy(&v, ram + off, 4u);
+            if (std::fabs(v - wanted) <= std::fabs(wanted) * 0.005f) {
+                ++hits;
+                std::cerr << "[find-floats] " << wanted << " at " << psprecomp::hex32(kStart + off) << " = " << v << "\n";
+            }
+        }
+        q = (*end == ',') ? end + 1 : end;
+    }
+}
+
 void frame_rate_tick(psprecomp::Runtime &rt) {
     // PSPRECOMP_FRAME_RATE=30|60 overrides the setting; "60@<frame>" keeps the
     // original rate until that frame (replay a 30 fps recording, then compare).
@@ -3293,6 +3333,7 @@ void spongebob_profile_tick(psprecomp::Runtime &rt) {
                       << " = " << change.value << "\n";
         }
     frame_rate_tick(rt);
+    find_floats_tick(rt);
     // F1 > Graphics: resolution, screen shape and MSAA apply between frames.
     if (ge_gpu_backend_active()) ge_gpu_backend_apply_live_settings();
 }
