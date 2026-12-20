@@ -79,7 +79,8 @@ jobs:
           # The notes are this version's section of the changelog. The other
           # workflow may be creating the release at the same time.
           version="${GITHUB_REF_NAME#v}"
-          awk -v v="$version" '/^## /{on = ($2 == v); next} on' CHANGELOG.md > notes.md
+          # Only Spooky Cerberus's own section: the inherited Cyborg Kitty entries reuse the numbers.
+          awk -v v="$version" '/^## /{on = ($2 == v && /\(Spooky Cerberus\)/); next} on' CHANGELOG.md > notes.md
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
             gh release create "$GITHUB_REF_NAME" --verify-tag --title "Spooky Cerberus $version" --notes-file notes.md ||
             gh release view "$GITHUB_REF_NAME" >/dev/null
