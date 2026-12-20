@@ -57,7 +57,7 @@ archivo no lleva sufijo). Llegar al menú de partidas: `PSPRECOMP_INPUT_SCRIPT=4
 | `profiles/legohp/host/spongebob_savedata.cpp` | Tarjeta de memoria; GETSIZE (modo 22): `neededKB`/`overwriteKB` = lo que **falta** (0 = cabe) |
 | `profiles/legohp/host/ge_gpu_backend_vulkan.cpp` | Renderer; muestra el buffer en pantalla aunque no se dibuje en ese cuadro (el juego cambia de buffer después del VBlank) |
 | `profiles/legohp/host/rengoku_*.cpp` | Módulos de Rengoku (pisos, logros, speedrun, controles): inertes, por quitar o adaptar |
-| `profiles/legohp/launcher/` | **Todavía el launcher de Cyborg Kitty** (renombrado): falta adaptarlo (archivo `.fib`, `.fmv`, museo) |
+| `profiles/legohp/launcher/` | Launcher (CMake `-DRENGOKU_LAUNCHER=ON`, binario `SpookyCerberus`): disco `ULUS10500`, EBOOT por SHA-256, colores de ladrillo (rojo/amarillo/azul, `studs()`/`brick()` en `main.cpp`), música de `USRDIR/music/*.at3` (`loose_music`), History propia (`history.cpp`). Lo que viene de Cyborg Kitty y lee su archivo DATA (modelos, sonidos, texto, texturas, películas, Unused) queda oculto hasta leer el `.fib` (`docs/MODEL_VIEWER_STUDY.md`). Probar: `SPOOKYCERBERUS_DATA=<carpeta>` con `game/PSP_GAME` y `game/EBOOT.ELF` como enlaces, `SPOOKYCERBERUS_SHOT=<bmp>`, `_SHOT_SCALE`, `_SHOT_MUSEUM=1`, `_SHOT_HISTORY=<capítulo>`; `--build`/`--play` desde la terminal. El `cmake --install` de `out/launcher` va a `usr/local` |
 
 Diagnóstico propio: `PSPRECOMP_GE_CALLBACK_LOG`, `PSPRECOMP_GPU_BATCH_LOG=<n>`, `PSPRECOMP_TARGET_LOG`,
 `PSPRECOMP_PRESENT_LOG`, `PSPRECOMP_RAM_DUMP=<cuadro>[:<carpeta>]` (también vuelca la VRAM), `PSPRECOMP_POKE16`.

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/spooky-cerberus.svg" alt="Spooky Cerberus — three small ghostly dog heads under a crescent moon" width="300">
+<img src="docs/assets/spooky-cerberus.svg" alt="Spooky Cerberus — three small ghostly dog heads standing on a red toy brick under a crescent moon" width="300">
 
 # Spooky Cerberus
 
@@ -67,6 +67,10 @@ Everything specific to LEGO Harry Potter lives in `profiles/legohp`. Ocean Crab 
   <img src="docs/assets/screenshots/autosave.png" width="32%" alt="The autosave notice, a purple scroll with golden corners">
   <img src="docs/assets/screenshots/game-select.png" width="32%" alt="Game 1 and Game 2, New Game, in front of Hogwarts at night">
 </p>
+<p align="center">
+  <img src="docs/assets/screenshots/launcher.png" width="49%" alt="The launcher: Spooky Cerberus's logo, a red Build button with toy-brick studs, the game's music">
+  <img src="docs/assets/screenshots/launcher-history.png" width="49%" alt="The museum's History page: what is on the UMD">
+</p>
 
 ## How it works
 
@@ -84,7 +88,9 @@ the GE command lists with Vulkan.
 ## Building from source
 
 > Linux only for now. You need CMake 3.20+, Ninja, a C++20 compiler, Vulkan, SDL2 and `glslangValidator`.
-> A launcher (with a museum, like Ocean Crab's and Cyborg Kitty's) is coming.
+> There is also a launcher (CMake `-DRENGOKU_LAUNCHER=ON`), in the style of Ocean Crab's and Cyborg Kitty's: it takes
+> your disc image and decrypted EBOOT, builds the game, plays the game's music and has a museum (History and your own
+> scans for now; models, sounds and text come once the `.fib` archive can be read, see `docs/MODEL_VIEWER_STUDY.md`).
 
 ### 1. Prepare your game files
 
