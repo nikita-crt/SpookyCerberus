@@ -38,7 +38,10 @@ namespace {
 constexpr std::uint32_t kReferenceWidth = 480u;
 constexpr std::uint32_t kReferenceHeight = 272u;
 constexpr std::size_t kGeometryUploadCapacity = 64u * 1024u * 1024u;
+constexpr VkDeviceSize kTextureStagingCapacity = 16u * 1024u * 1024u;
+constexpr VkDeviceSize kImageSlabSize = 16u * 1024u * 1024u;
 constexpr std::uint32_t kMaxDescriptorSets = 4096u;
+constexpr std::uint32_t kEvictBatch = 256u;
 constexpr std::uint32_t kUniformAlign = 256u;
 constexpr std::uint32_t kMaxDraws = 32768u;
 
@@ -106,11 +109,26 @@ struct GpuImage {
     VkImageView view{};
     VkDescriptorSet set{};
     VkSampler sampler{};
+    bool sampler_owned{true};
+    std::int32_t slab_index{-1};
+    VkDeviceSize slab_offset{};
+    VkDeviceSize slab_size{};
     VkImageLayout layout{VK_IMAGE_LAYOUT_UNDEFINED};
     std::uint32_t width{};
     std::uint32_t height{};
     std::uint32_t mips{1u};
     std::unordered_map<std::uint64_t, VkDescriptorSet> draw_sets{};
+};
+
+struct ImageSlab {
+    struct Range {
+        VkDeviceSize offset{};
+        VkDeviceSize size{};
+    };
+    VkDeviceMemory memory{};
+    VkDeviceSize capacity{};
+    std::uint32_t memory_type{0xFFFFFFFFu};
+    std::vector<Range> free_ranges;
 };
 
 struct Target {
@@ -384,6 +402,11 @@ struct VulkanState {
     std::array<bool, kFrameSlots> slot_pending{};
     std::array<bool, kFrameSlots> slot_display_ready{};
     std::array<std::vector<Staging>, kFrameSlots> slot_staging{};
+    // Persistent per-slot staging buffer for texture uploads (avoids per-texture vkAllocateMemory).
+    std::array<VkBuffer, kFrameSlots> tex_staging{};
+    std::array<VkDeviceMemory, kFrameSlots> tex_staging_memory{};
+    std::array<void *, kFrameSlots> tex_staging_mapped{};
+    VkDeviceSize tex_staging_capacity{};
     std::uint32_t frame_slot{};
     VkDeviceSize geometry_slot_bytes{};
     VkDeviceSize uniform_slot_bytes{};
@@ -393,7 +416,9 @@ struct VulkanState {
     std::unordered_map<std::uint64_t, VkSampler> sampler_cache{};
     bool sampler_anisotropy{};
     float max_sampler_anisotropy{1.0f};
+    std::vector<ImageSlab> image_slabs{};
     std::unordered_map<std::uint64_t, Texture> textures{};
+    std::vector<std::uint64_t> dirty_textures{};
     std::unordered_map<std::uint32_t, Target> targets{};
     std::vector<Staging> staging;
     std::vector<UploadVertex> vertices;
@@ -586,24 +611,106 @@ bool release_unused_textures(VulkanState &s) {
     return true;
 }
 
+bool allocate_image_from_slab(VulkanState &s, const VkMemoryRequirements &req,
+                              std::int32_t &out_slab, VkDeviceSize &out_offset, VkDeviceSize &out_size,
+                              VkDeviceMemory &out_memory) {
+    const VkDeviceSize align = std::max<VkDeviceSize>(1u, req.alignment);
+    std::uint32_t mem_type = find_memory_type(s, req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (mem_type == 0xFFFFFFFFu) mem_type = find_memory_type(s, req.memoryTypeBits, 0);
+    if (mem_type == 0xFFFFFFFFu) return false;
+    const auto try_slab = [&](std::size_t idx) -> bool {
+        ImageSlab &slab = s.image_slabs[idx];
+        if (slab.memory == VK_NULL_HANDLE || slab.memory_type != mem_type) return false;
+        for (std::size_t r = 0u; r < slab.free_ranges.size(); ++r) {
+            const ImageSlab::Range range = slab.free_ranges[r];
+            const VkDeviceSize aligned = (range.offset + align - 1u) & ~(align - 1u);
+            const VkDeviceSize pad = aligned - range.offset;
+            if (pad > range.size || req.size > range.size - pad) continue;
+            const VkDeviceSize end = aligned + req.size;
+            const VkDeviceSize range_end = range.offset + range.size;
+            if (pad > 0u && end < range_end) {
+                slab.free_ranges[r] = {range.offset, pad};
+                slab.free_ranges.insert(slab.free_ranges.begin() + static_cast<std::ptrdiff_t>(r + 1u),
+                                        {end, range_end - end});
+            } else if (pad > 0u) {
+                slab.free_ranges[r] = {range.offset, pad};
+            } else if (end < range_end) {
+                slab.free_ranges[r] = {end, range_end - end};
+            } else {
+                slab.free_ranges.erase(slab.free_ranges.begin() + static_cast<std::ptrdiff_t>(r));
+            }
+            out_slab = static_cast<std::int32_t>(idx);
+            out_offset = aligned;
+            out_size = req.size;
+            out_memory = slab.memory;
+            return true;
+        }
+        return false;
+    };
+    for (std::size_t i = 0u; i < s.image_slabs.size(); ++i)
+        if (try_slab(i)) return true;
+    const VkDeviceSize capacity = std::max<VkDeviceSize>(kImageSlabSize, (req.size + align - 1u) & ~(align - 1u));
+    VkMemoryAllocateInfo alloc{};
+    alloc.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    alloc.allocationSize = capacity;
+    alloc.memoryTypeIndex = mem_type;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    if (vkAllocateMemory(s.device, &alloc, nullptr, &memory) != VK_SUCCESS) return false;
+    ImageSlab slab{};
+    slab.memory = memory;
+    slab.capacity = capacity;
+    slab.memory_type = mem_type;
+    slab.free_ranges.push_back({0u, capacity});
+    const std::size_t idx = s.image_slabs.size();
+    s.image_slabs.push_back(std::move(slab));
+    return try_slab(idx);
+}
+
+void free_image_to_slab(VulkanState &s, std::int32_t slab_index, VkDeviceSize offset, VkDeviceSize size) noexcept {
+    if (slab_index < 0 || static_cast<std::size_t>(slab_index) >= s.image_slabs.size() || size == 0u) return;
+    ImageSlab &slab = s.image_slabs[static_cast<std::size_t>(slab_index)];
+    auto it = std::lower_bound(slab.free_ranges.begin(), slab.free_ranges.end(), offset,
+                               [](const ImageSlab::Range &r, VkDeviceSize off) { return r.offset < off; });
+    it = slab.free_ranges.insert(it, {offset, size});
+    if (it + 1 != slab.free_ranges.end() && it->offset + it->size == (it + 1)->offset) {
+        it->size += (it + 1)->size;
+        slab.free_ranges.erase(it + 1);
+    }
+    if (it != slab.free_ranges.begin() && (it - 1)->offset + (it - 1)->size == it->offset) {
+        (it - 1)->size += it->size;
+        slab.free_ranges.erase(it);
+    }
+}
+
 bool create_image(VulkanState &s, GpuImage &image, std::uint32_t width, std::uint32_t height,
                   std::uint32_t mips, VkFormat format, VkImageUsageFlags usage,
                   VkImageAspectFlags aspect, std::string &error,
-                  VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT) {
+                  VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT,
+                  bool pooled = false) {
     // A failure leaves no half-made image behind: callers create an image when its
     // handle is null, and one left without memory was used as if it were fine
     // (garbage in the picture until the game ended).
     const auto undo = [&] {
         if (image.view != VK_NULL_HANDLE) vkDestroyImageView(s.device, image.view, nullptr);
         if (image.image != VK_NULL_HANDLE) vkDestroyImage(s.device, image.image, nullptr);
-        if (image.memory != VK_NULL_HANDLE) vkFreeMemory(s.device, image.memory, nullptr);
+        if (image.slab_index >= 0) {
+            free_image_to_slab(s, image.slab_index, image.slab_offset, image.slab_size);
+        } else if (image.memory != VK_NULL_HANDLE) {
+            vkFreeMemory(s.device, image.memory, nullptr);
+        }
         image.view = VK_NULL_HANDLE;
         image.image = VK_NULL_HANDLE;
         image.memory = VK_NULL_HANDLE;
+        image.slab_index = -1;
+        image.slab_offset = 0u;
+        image.slab_size = 0u;
     };
     image.width = width;
     image.height = height;
     image.mips = mips;
+    image.slab_index = -1;
+    image.slab_offset = 0u;
+    image.slab_size = 0u;
     VkImageCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     info.imageType = VK_IMAGE_TYPE_2D;
@@ -624,18 +731,34 @@ bool create_image(VulkanState &s, GpuImage &image, std::uint32_t width, std::uin
     image.view = VK_NULL_HANDLE;
     VkMemoryRequirements requirements{};
     vkGetImageMemoryRequirements(s.device, image.image, &requirements);
-    VkMemoryAllocateInfo alloc{};
-    alloc.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    alloc.allocationSize = requirements.size;
-    alloc.memoryTypeIndex = find_memory_type(s, requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (alloc.memoryTypeIndex == 0xFFFFFFFFu)
-        alloc.memoryTypeIndex = find_memory_type(s, requirements.memoryTypeBits, 0);
-    bool allocated = alloc.memoryTypeIndex != 0xFFFFFFFFu &&
-                     vkAllocateMemory(s.device, &alloc, nullptr, &image.memory) == VK_SUCCESS;
-    if (!allocated && alloc.memoryTypeIndex != 0xFFFFFFFFu && release_unused_textures(s))
-        allocated = vkAllocateMemory(s.device, &alloc, nullptr, &image.memory) == VK_SUCCESS;
-    if (!allocated) image.memory = VK_NULL_HANDLE;
-    if (!allocated || vkBindImageMemory(s.device, image.image, image.memory, 0) != VK_SUCCESS) {
+    bool allocated = false;
+    VkDeviceMemory bind_memory = VK_NULL_HANDLE;
+    VkDeviceSize bind_offset = 0u;
+    if (pooled && samples == VK_SAMPLE_COUNT_1_BIT) {
+        allocated = allocate_image_from_slab(s, requirements, image.slab_index, image.slab_offset,
+                                             image.slab_size, bind_memory);
+        if (!allocated && release_unused_textures(s)) {
+            allocated = allocate_image_from_slab(s, requirements, image.slab_index, image.slab_offset,
+                                                 image.slab_size, bind_memory);
+        }
+        bind_offset = image.slab_offset;
+    }
+    if (!allocated) {
+        VkMemoryAllocateInfo alloc{};
+        alloc.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+        alloc.allocationSize = requirements.size;
+        alloc.memoryTypeIndex = find_memory_type(s, requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        if (alloc.memoryTypeIndex == 0xFFFFFFFFu)
+            alloc.memoryTypeIndex = find_memory_type(s, requirements.memoryTypeBits, 0);
+        allocated = alloc.memoryTypeIndex != 0xFFFFFFFFu &&
+                    vkAllocateMemory(s.device, &alloc, nullptr, &image.memory) == VK_SUCCESS;
+        if (!allocated && alloc.memoryTypeIndex != 0xFFFFFFFFu && release_unused_textures(s))
+            allocated = vkAllocateMemory(s.device, &alloc, nullptr, &image.memory) == VK_SUCCESS;
+        if (!allocated) image.memory = VK_NULL_HANDLE;
+        bind_memory = image.memory;
+        bind_offset = 0u;
+    }
+    if (!allocated || vkBindImageMemory(s.device, image.image, bind_memory, bind_offset) != VK_SUCCESS) {
         error = "Vulkan image memory allocation failed";
         undo();
         return false;
@@ -673,8 +796,12 @@ void destroy_image(VulkanState &s, GpuImage &image) noexcept {
         }
         if (image.view) vkDestroyImageView(s.device, image.view, nullptr);
         if (image.image) vkDestroyImage(s.device, image.image, nullptr);
-        if (image.memory) vkFreeMemory(s.device, image.memory, nullptr);
-        if (image.sampler) vkDestroySampler(s.device, image.sampler, nullptr);
+        if (image.slab_index >= 0) {
+            free_image_to_slab(s, image.slab_index, image.slab_offset, image.slab_size);
+        } else if (image.memory) {
+            vkFreeMemory(s.device, image.memory, nullptr);
+        }
+        if (image.sampler && image.sampler_owned) vkDestroySampler(s.device, image.sampler, nullptr);
     }
     image = {};
 }
@@ -702,20 +829,34 @@ void evict_stale_textures(VulkanState &s, std::uint32_t slots_needed) {
     if (s.descriptor_sets_live + slots_needed <= kMaxDescriptorSets) return;
     std::vector<std::pair<std::uint64_t, std::uint64_t>> stale;
     stale.reserve(s.textures.size());
+    const std::uint64_t safe_epoch = s.frame_epoch > VulkanState::kFrameSlots
+        ? s.frame_epoch - VulkanState::kFrameSlots : 0u;
     for (const auto &entry : s.textures) {
         const Texture &texture = entry.second;
         if (texture.dirty || texture.gpu.set == VK_NULL_HANDLE ||
-            texture.last_used_epoch >= s.frame_epoch)
+            texture.last_used_epoch >= safe_epoch)
             continue;
         stale.emplace_back(texture.last_used_epoch, entry.first);
     }
+    if (stale.empty()) {
+        for (const auto &entry : s.textures) {
+            const Texture &texture = entry.second;
+            if (texture.dirty || texture.gpu.set == VK_NULL_HANDLE ||
+                texture.last_used_epoch >= s.frame_epoch)
+                continue;
+            stale.emplace_back(texture.last_used_epoch, entry.first);
+        }
+    }
     std::sort(stale.begin(), stale.end());
+    const std::uint32_t target_free = std::max(slots_needed, kEvictBatch);
+    std::uint32_t freed = 0u;
     for (const auto &item : stale) {
-        if (s.descriptor_sets_live + slots_needed <= kMaxDescriptorSets) break;
+        if (freed >= target_free && s.descriptor_sets_live + slots_needed <= kMaxDescriptorSets) break;
         const auto found = s.textures.find(item.second);
         if (found == s.textures.end()) continue;
         destroy_image(s, found->second.gpu);
         s.textures.erase(found);
+        ++freed;
     }
 }
 
@@ -1480,20 +1621,48 @@ bool snapshot_target(VulkanState &s, Target &target, std::string &error) {
     return target.snapshot.view != VK_NULL_HANDLE;
 }
 
-bool upload_texture(VulkanState &s, Texture &texture, std::string &error) {
+struct PendingUpload {
+    std::uint64_t key{};
+    VkBuffer buffer{};
+    VkDeviceSize offset{};
+    bool dedicated{};
+};
+
+void destroy_staging_vec(VulkanState &s, std::vector<Staging> &list) noexcept {
+    for (Staging &staging : list) {
+        if (staging.buffer) vkDestroyBuffer(s.device, staging.buffer, nullptr);
+        if (staging.memory) vkFreeMemory(s.device, staging.memory, nullptr);
+    }
+    list.clear();
+}
+
+bool prepare_texture_upload(VulkanState &s, std::uint64_t key, Texture &texture,
+                            std::uint32_t slot, VkDeviceSize &ring_offset,
+                            std::vector<PendingUpload> &out, std::string &error) {
     if (!texture.dirty) return true;
     const std::uint32_t width = texture.gpu.width;
     const std::uint32_t height = texture.gpu.height;
     if (width == 0u || height == 0u || texture.rgba8.empty()) return false;
     if (texture.gpu.image == VK_NULL_HANDLE) {
-        texture.gpu.sampler = make_sampler(s, texture.descriptor);
+        texture.gpu.sampler = sampler_for(s, texture.descriptor);
+        texture.gpu.sampler_owned = false;
         if (!create_image(s, texture.gpu, width, height, texture.mip_levels, VK_FORMAT_R8G8B8A8_UNORM,
                           VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                          VK_IMAGE_ASPECT_COLOR_BIT, error))
+                          VK_IMAGE_ASPECT_COLOR_BIT, error, VK_SAMPLE_COUNT_1_BIT, /*pooled=*/true))
             return false;
         ++s.report.texture_images_created;
     }
-    VkDeviceSize bytes = texture.rgba8.size();
+    const VkDeviceSize bytes = texture.rgba8.size();
+    const VkDeviceSize aligned = (ring_offset + 15u) & ~VkDeviceSize{15u};
+    if (s.tex_staging[slot] != VK_NULL_HANDLE && s.tex_staging_mapped[slot] != nullptr &&
+        aligned + bytes <= s.tex_staging_capacity) {
+        std::memcpy(static_cast<std::byte *>(s.tex_staging_mapped[slot]) + aligned,
+                    texture.rgba8.data(), texture.rgba8.size());
+        ring_offset = aligned + bytes;
+        out.push_back({key, s.tex_staging[slot], aligned, false});
+        return true;
+    }
+    // Fallback for unusually large single textures or exhausted ring buffer.
     Staging staging{};
     void *mapped = nullptr;
     if (!create_buffer(s, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
@@ -1501,23 +1670,31 @@ bool upload_texture(VulkanState &s, Texture &texture, std::string &error) {
                        staging.buffer, staging.memory, &mapped, error))
         return false;
     std::memcpy(mapped, texture.rgba8.data(), texture.rgba8.size());
-    VkMemoryBarrier host{};
-    host.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-    host.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
-    host.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-    vkCmdPipelineBarrier(s.command, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                         0, 1u, &host, 0, nullptr, 0, nullptr);
+    s.staging.push_back(staging);
+    out.push_back({key, staging.buffer, 0u, true});
+    return true;
+}
+
+bool record_texture_upload(VulkanState &s, const PendingUpload &up,
+                           std::vector<VkBufferImageCopy> &regions, std::string &error) {
+    const auto found = s.textures.find(up.key);
+    if (found == s.textures.end()) return true;
+    Texture &texture = found->second;
+    if (!texture.dirty || texture.gpu.image == VK_NULL_HANDLE) return true;
+    const std::uint32_t width = texture.gpu.width;
+    const std::uint32_t height = texture.gpu.height;
+    const std::size_t rgba_bytes = texture.rgba8.size();
     transition_image(s.command, texture.gpu.image, texture.gpu.layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                      VK_IMAGE_ASPECT_COLOR_BIT, texture.mip_levels);
     std::uint32_t mip_width = width;
     std::uint32_t mip_height = height;
     std::size_t offset = 0u;
-    std::vector<VkBufferImageCopy> regions;
+    regions.clear();
     for (std::uint32_t level = 0u; level < texture.mip_levels; ++level) {
         const std::size_t level_bytes = static_cast<std::size_t>(mip_width) * mip_height * 4u;
-        if (offset + level_bytes > texture.rgba8.size()) break;
+        if (offset + level_bytes > rgba_bytes) break;
         VkBufferImageCopy region{};
-        region.bufferOffset = offset;
+        region.bufferOffset = up.offset + offset;
         region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
         region.imageSubresource.mipLevel = level;
         region.imageSubresource.layerCount = 1u;
@@ -1527,16 +1704,18 @@ bool upload_texture(VulkanState &s, Texture &texture, std::string &error) {
         mip_width = std::max(1u, mip_width >> 1u);
         mip_height = std::max(1u, mip_height >> 1u);
     }
-    vkCmdCopyBufferToImage(s.command, staging.buffer, texture.gpu.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                           static_cast<std::uint32_t>(regions.size()), regions.data());
+    if (!regions.empty()) {
+        vkCmdCopyBufferToImage(s.command, up.buffer, texture.gpu.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                               static_cast<std::uint32_t>(regions.size()), regions.data());
+    }
     transition_image(s.command, texture.gpu.image, texture.gpu.layout,
                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, texture.mip_levels);
     if (!write_descriptor(s, texture.gpu, error)) return false;
-    s.staging.push_back(staging);
     texture.dirty = false;
     ++s.report.texture_image_uploads;
-    s.report.texture_image_upload_bytes += texture.rgba8.size();
+    s.report.texture_image_upload_bytes += rgba_bytes;
     s.report.uploaded_mip_levels += texture.mip_levels;
+    texture.rgba8.clear();
     return true;
 }
 
@@ -1554,18 +1733,21 @@ bool prepare_texture(VulkanState &s, const GeGpuDrawDescriptor &draw, std::uint3
         destroy_image(s, texture.gpu);  // a picture of another size: a new image
         texture.gpu = GpuImage{};
     }
+    const std::size_t rgba_bytes = rgba.size();
     texture.descriptor = draw;
     texture.rgba8 = std::move(rgba);
     texture.mip_levels = mips;
     texture.gpu.width = width;
     texture.gpu.height = height;
-    texture.dirty = true;
+    if (!texture.dirty) {
+        texture.dirty = true;
+        s.dirty_textures.push_back(key);
+    }
     texture.signature_epoch = s.frame_epoch;
     texture.last_used_epoch = s.frame_epoch;
-    s.last_texture_rgba = texture.rgba8;
     if (draw.texture_format <= 10u) s.report.base_texture_formats_active = true;
     ++s.report.decoded_texture_uploads;
-    s.report.decoded_texture_bytes += s.last_texture_rgba.size();
+    s.report.decoded_texture_bytes += rgba_bytes;
     s.report.unique_texture_keys = s.textures.size();
     return true;
 }
@@ -1603,8 +1785,24 @@ void destroy_backend(VulkanState &s) noexcept {
     s.targets.clear();
     for (auto &entry : s.textures) destroy_image(s, entry.second.gpu);
     s.textures.clear();
+    s.dirty_textures.clear();
     destroy_image(s, s.white.gpu);
     destroy_image(s, s.split), s.split = GpuImage{};
+    for (ImageSlab &slab : s.image_slabs) {
+        if (slab.memory) vkFreeMemory(s.device, slab.memory, nullptr);
+    }
+    s.image_slabs.clear();
+    for (std::uint32_t slot = 0u; slot < VulkanState::kFrameSlots; ++slot) {
+        if (s.tex_staging_mapped[slot] && s.tex_staging_memory[slot])
+            vkUnmapMemory(s.device, s.tex_staging_memory[slot]);
+        if (s.tex_staging[slot]) vkDestroyBuffer(s.device, s.tex_staging[slot], nullptr);
+        if (s.tex_staging_memory[slot]) vkFreeMemory(s.device, s.tex_staging_memory[slot], nullptr);
+        s.tex_staging_mapped[slot] = nullptr;
+        s.tex_staging[slot] = VK_NULL_HANDLE;
+        s.tex_staging_memory[slot] = VK_NULL_HANDLE;
+    }
+    s.tex_staging_capacity = 0u;
+    s.descriptor_sets_live = 0u;
     for (auto &entry : s.sampler_cache) {
         if (entry.second != VK_NULL_HANDLE) vkDestroySampler(s.device, entry.second, nullptr);
     }
@@ -3627,6 +3825,13 @@ bool create_backend(VulkanState &s, std::string &error) {
                        s.uniforms, s.uniform_memory, &s.uniform_mapped, error) ||
         !create_readback_buffer(s, readback_size * VulkanState::kFrameSlots, error))
         return false;
+    s.tex_staging_capacity = kTextureStagingCapacity;
+    for (std::uint32_t slot = 0u; slot < VulkanState::kFrameSlots; ++slot) {
+        if (!create_buffer(s, s.tex_staging_capacity, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, host,
+                           s.tex_staging[slot], s.tex_staging_memory[slot],
+                           &s.tex_staging_mapped[slot], error))
+            return false;
+    }
     s.report.transfer_buffer_created = true;
     s.report.transfer_memory_mapped = true;
     s.report.upload_capacity_bytes = geometry_size;
@@ -4336,11 +4541,7 @@ bool render_frame(VulkanState &s, std::uint64_t vblank) noexcept {
             }
             s.slot_timed[k] = false;
         }
-        for (Staging &staging : s.slot_staging[k]) {
-            vkDestroyBuffer(s.device, staging.buffer, nullptr);
-            vkFreeMemory(s.device, staging.memory, nullptr);
-        }
-        s.slot_staging[k].clear();
+        destroy_staging_vec(s, s.slot_staging[k]);
         s.slot_pending[k] = false;
     };
     retire_slot(slot);
@@ -4371,6 +4572,23 @@ bool render_frame(VulkanState &s, std::uint64_t vblank) noexcept {
         vkCmdResetQueryPool(s.command, s.timestamps, 2u * slot, 2u);
         vkCmdWriteTimestamp(s.command, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, s.timestamps, 2u * slot);
     }
+    // Phase A: stage all dirty textures into this slot's persistent ring buffer
+    // (one single HOST_WRITE -> TRANSFER_READ barrier covers everything).
+    static thread_local std::vector<PendingUpload> pending_uploads;
+    static thread_local std::vector<VkBufferImageCopy> copy_regions;
+    pending_uploads.clear();
+    VkDeviceSize ring_offset = 0u;
+    if (!s.dirty_textures.empty()) {
+        pending_uploads.reserve(s.dirty_textures.size());
+        for (const std::uint64_t key : s.dirty_textures) {
+            const auto found = s.textures.find(key);
+            if (found == s.textures.end() || !found->second.dirty) continue;
+            if (!prepare_texture_upload(s, key, found->second, slot, ring_offset, pending_uploads, error) &&
+                !error.empty())
+                runtime_log_error("vulkan texture upload", error);
+        }
+        s.dirty_textures.clear();
+    }
     VkMemoryBarrier host{};
     host.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
     host.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
@@ -4380,8 +4598,9 @@ bool render_frame(VulkanState &s, std::uint64_t vblank) noexcept {
                          VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
                              VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
                          0, 1u, &host, 0, nullptr, 0, nullptr);
-    for (auto &entry : s.textures) {
-        if (!upload_texture(s, entry.second, error) && !error.empty())
+    // Phase B: record image copies + layout transitions + descriptor writes.
+    for (const PendingUpload &up : pending_uploads) {
+        if (!record_texture_upload(s, up, copy_regions, error) && !error.empty())
             runtime_log_error("vulkan texture upload", error);
     }
 
@@ -4659,11 +4878,7 @@ bool render_frame(VulkanState &s, std::uint64_t vblank) noexcept {
         }
     }
     // Staging that was not handed to a submitted slot (submit failed) is freed now.
-    for (Staging &staging : s.staging) {
-        vkDestroyBuffer(s.device, staging.buffer, nullptr);
-        vkFreeMemory(s.device, staging.memory, nullptr);
-    }
-    s.staging.clear();
+    destroy_staging_vec(s, s.staging);
     // Present frame N-1: the GPU finished it while the game ran frame N.
     const std::uint32_t previous = (slot + 1u) % VulkanState::kFrameSlots;
     const bool previous_ready = s.slot_pending[previous] && s.slot_display_ready[previous];

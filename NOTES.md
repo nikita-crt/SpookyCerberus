@@ -2,6 +2,26 @@
 
 Las entradas de LEGO Harry Potter van arriba; debajo sigue la bitácora heredada de Ocean Crab / Cyborg Kitty.
 
+## 2026-12-22 — cuello de botella de FPS en Vulkan (Privet Drive)
+
+- **Síntoma**: en **Privet Drive** (~9,482 comandos GE, ~17,862 vértices, GPU plana en `~2.19 ms`), `vulkan+readback` crecía linealmente (`16.20 → 23.08 → 30.46 ms/f`, **+7.1 ms cada 120 cuadros**), tirando los FPS de `45 → 34 → 27 fps` sin frenar (`60/120` cuadros atrasados). En los menús corría a `158 fps` (`6.35 ms/f`).
+- **Causa raíz** (`profiles/legohp/host/ge_gpu_backend_vulkan.cpp`, medido con contadores internos):
+  1. Con ~15.1 texturas chicas por cuadro (`0.30 MB/f`), `upload_texture()` llamaba a `create_buffer()` (`vkAllocateMemory()`) + barrera global `HOST_BIT -> TRANSFER_BIT` por textura y `retire_slot()` las destruía con `vkFreeMemory()`.
+  2. Cada textura nueva también pedía su propia asignación `vkAllocateMemory()` en `create_image()` y un `vkCreateSampler()` nuevo (pegando contra el límite de 4,000 samplers / ~4,096 asignaciones en el driver de NVIDIA). Al llegar a ~4,090 texturas vivas, el costo en CPU subía a **`59.04 ms/f`** en subida + **`3.07 ms/f`** en liberación.
+  3. `render_frame()` recorría las ~4,096 entradas de `s.textures` en cada cuadro, `prepare_texture()` copiaba `s.last_texture_rgba` sin necesidad (sin callers), `texture.rgba8` nunca se liberaba tras subir y `evict_stale_textures()` ordenaba todo el caché para liberar 1 sola textura por llamada.
+- **Arreglo** (`profiles/legohp/host/ge_gpu_backend_vulkan.cpp`):
+  - Slabs de memoria device-local de **16 MB** (`ImageSlab`) con lista libre + coalescing para las imágenes de textura.
+  - Buffer de subida (`staging`) **persistente de 16 MB por slot** con offset lineal (reseteado al retirar el slot; fallback dedicado solo para texturas gigantes).
+  - Caché de samplers (`sampler_for()` con `sampler_owned = false`).
+  - Cola de texturas sucias (`s.dirty_textures`) + una sola barrera `HOST_WRITE -> TRANSFER_READ` por cuadro + vector de regiones reutilizado + limpieza de `texture.rgba8` al terminar la subida.
+  - Sin copia incondicional de `s.last_texture_rgba` en `prepare_texture()`.
+  - `evict_stale_textures()` libera por lotes (`256`) respetando el margen de `kFrameSlots`.
+- **Resultado** (headless, `PSPRECOMP_FRAME_PROFILE=1`, GTX 1650, `Release`):
+  - **Privet Drive (~9,482 cmds)**: `vulkan+readback` **`31.67 ms/f` (creciendo) → `0.66–0.68 ms/f` (plano)** (en la corrida limpia sin diag: **`0.83–1.24 ms/f` plano**); subida de texturas **`59.04 → 0.15–0.18 ms/f`**, liberación **`3.07 → 0.01 ms/f`**. Total: **`27 fps` cayendo (`37.58 ms/f`, `60/120` tarde) → `122–151 fps` estables (`6.61–8.21 ms/f`, `0/120` tarde)**.
+  - **Menús (174 cmds)**: **`158 fps` (`6.35 ms/f`) → `257–489 fps` (`2.04–3.90 ms/f`)**.
+  - **Verificación visual**: `frame_3000.png` y `frame_5600.png` idénticos píxel a píxel a `docs/assets/screenshots/game-select.png` y `privet-drive.png` (sin regresiones).
+- **Nota pendiente**: en Privet Drive se siguen registrando `~15.1` llaves nuevas de textura por cuadro (`0.30 MB/f`, ahora solo `0.15 ms/f`); los íconos a rayas de botones/barra de vida/minimapa ya existían antes (posible bug de swizzle/stride en texturas de UI). Además, este sistema tiene `clocksource=hpet`, por lo que `PSPRECOMP_GE_PHASE_DIAG=1` distorsiona los tiempos de `ge-lists` (de `5.5 ms` a `37+ ms`) por leer el reloj ~40,000 veces por cuadro.
+
 ## 2026-12-19 — primer día: de EBOOT cifrado a los menús
 
 - **EBOOT**: cifrado (~PSP); PPSSPP 1.20.4 lo descifra con `[General] DumpFileTypes = 3` (la clave vieja
