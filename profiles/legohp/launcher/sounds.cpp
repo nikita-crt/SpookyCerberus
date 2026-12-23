@@ -34,7 +34,7 @@ std::string effect_name(std::string file) {
 std::vector<SoundEntry> find_sounds(GameArchive &archive, const std::vector<MusicTrack> &music) {
     std::vector<SoundEntry> out;
     for (const MusicTrack &track : music)
-        if (track.number >= 0) out.push_back({track.title, true, track.number, 0u, 0u, 44100u, 0.0, track.code});
+        if (track.number >= 0) out.push_back({track.title, true, track.number, 0u, 0u, 44100u, 0.0, track.code, {}});
     for (const ArchiveEntry &file : archive.entries()) {
         if (!file.is("VAGp")) continue;
         const std::vector<std::uint8_t> bytes = archive.read(file);
@@ -46,7 +46,7 @@ std::vector<SoundEntry> find_sounds(GameArchive &archive, const std::vector<Musi
             if (at + 0x30u + size > bytes.size()) continue;
             const std::string name(reinterpret_cast<const char *>(head + 0x20), strnlen(reinterpret_cast<const char *>(head + 0x20), 16));
             out.push_back({effect_name(name.empty() ? "sound" : name), false, file.number, static_cast<std::uint32_t>(at),
-                           0x30u + size, rate, size / 16.0 * 28.0 / rate, {}});
+                           0x30u + size, rate, size / 16.0 * 28.0 / rate, {}, {}});
             at += 0x30u + size - 4u;
         }
     }

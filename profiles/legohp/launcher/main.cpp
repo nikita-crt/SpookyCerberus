@@ -764,7 +764,7 @@ void Window::eboot_help() {
     ImGui::Dummy({0, 6 * scale_});
     if (ImGui::Button("Get PPSSPP")) open_url("https://www.ppsspp.org/download/");
     ImGui::SameLine();
-    if (ImGui::Button("Guide on GitHub")) open_url("https://github.com/santiagoarce-rgb/SpookyCerberus#getting-the-decrypted-eboot");
+    if (ImGui::Button("Guide on GitHub")) open_url("https://github.com/nikita-crt/SpookyCerberus#getting-the-decrypted-eboot");
     ImGui::SameLine();
     if (ImGui::Button("Close") || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
@@ -1585,14 +1585,16 @@ void Window::museum_page() {
         bool shown;
     };
     const bool disc = archive_ != nullptr;
+    const bool has_sounds = disc || !tracks_.empty();
+    const bool has_unused = disc || fib_ != nullptr;
     const Room rooms[] = {
         {"History", "The story of LEGO Harry Potter: Years 1-4: two studios, four years at Hogwarts, and the PSP version the remaster left behind.", &history_open_, true},
         {"Models", "Every 3D model in the game: characters, creatures, props and pickups, to turn around and export for Blender.", &models_open_, fib_ != nullptr},
-        {"Sounds", "A sound test: the game's music and every sound effect, to hear and save.", &sounds_open_, disc},
-        {"Text", "Every line of text in five languages: the dialogue, the tutorial, the parts, the manual and the story's scripts.", &texts_open_, disc},
+        {"Sounds", "A sound test: the game's 19 ATRAC3plus music tracks, to hear and save as .at3.", &sounds_open_, has_sounds},
+        {"Text", "Every line of text in five languages: dialogue, menus, tutorials and story scripts.", &texts_open_, disc},
         {"Textures", "Every picture: menus, screens, fonts, the levels' and the models' textures. Save them as PNG.", &textures_open_, disc},
         {"Movies", "Every cutscene in the game, year by year, with its sound.", &open_movies_, !movies_.empty()},
-        {"Unused", "What the disc carries but never shows: Europe's game-sharing program and logo, stand-ins, a line of Japanese, empty numbers.", &unused_open_, disc},
+        {"Unused", "Inside the disc's archive and program: FUSE1.00 stats, developer typos, and strings left in EBOOT.", &unused_open_, has_unused},
         {"Your collection", "Your own scans or photos of the box, the manual and the UMD, kept here.", &scans_open_, true},
     };
     const float pad = ImGui::GetStyle().ItemSpacing.x;
@@ -2080,6 +2082,8 @@ void Window::play_sound(std::size_t index) {
     const SoundEntry entry = sounds_[index];
     GameArchive *archive = archive_.get();
     sound_job_ = std::async(std::launch::async, [entry, archive]() -> std::vector<float> {
+        if (!entry.file.empty()) return decode_music(entry.file);
+        if (archive == nullptr) return {};
         const ArchiveEntry *file = archive->find(entry.number);
         if (file == nullptr) return {};
         if (entry.music) return decode_music(archive->read(*file));
@@ -2101,8 +2105,22 @@ void Window::stop_sound() {
 
 // Every sound in the game: a list on the left (search, kind), the picked one on the right.
 void Window::sound_page() {
-    if (!sounds_read_ && archive_ != nullptr) {
-        sounds_ = find_sounds(*archive_, tracks_);
+    if (!sounds_read_) {
+        if (archive_ != nullptr) {
+            sounds_ = find_sounds(*archive_, tracks_);
+        } else {
+            for (const MusicTrack &track : tracks_) {
+                if (track.file.empty()) continue;
+                SoundEntry entry;
+                entry.name = track.title;
+                entry.music = true;
+                entry.number = -1;
+                entry.rate = 44100u;
+                entry.code = track.code;
+                entry.file = track.file;
+                sounds_.push_back(std::move(entry));
+            }
+        }
         sounds_read_ = true;
     }
     const ImGuiViewport *view = ImGui::GetMainViewport();
@@ -2194,10 +2212,17 @@ void Window::sound_page() {
         if (step_font != nullptr) ImGui::PushFont(step_font);
         ImGui::TextUnformatted(entry.name.c_str());
         if (step_font != nullptr) ImGui::PopFont();
-        if (entry.music)
-            ImGui::TextDisabled("Music  ·  ATRAC3plus, stereo  ·  archive file %d%s%s", entry.number,
-                                entry.code.empty() ? "" : "  ·  the program calls it ", entry.code.c_str());
-        else ImGui::TextDisabled("Sound effect  ·  %.1f seconds, %u Hz, mono (PSP ADPCM)", entry.seconds, entry.rate);
+        if (entry.music) {
+            if (!entry.file.empty()) {
+                ImGui::TextDisabled("Music  ·  ATRAC3plus, stereo  ·  USRDIR/music/%s",
+                                    entry.file.filename().string().c_str());
+            } else {
+                ImGui::TextDisabled("Music  ·  ATRAC3plus, stereo  ·  archive file %d%s%s", entry.number,
+                                    entry.code.empty() ? "" : "  ·  the program calls it ", entry.code.c_str());
+            }
+        } else {
+            ImGui::TextDisabled("Sound effect  ·  %.1f seconds, %u Hz, mono (PSP ADPCM)", entry.seconds, entry.rate);
+        }
         const float progress = sound_playing_ && sound_frames_ != 0u && mixer_
             ? std::min(1.f, static_cast<float>(mixer_->movie_played()) / static_cast<float>(sound_frames_)) : 0.f;
         ImGui::ProgressBar(progress, {-1, 0}, sound_job_.valid() ? "Decoding..." : "");
@@ -2211,6 +2236,13 @@ void Window::sound_page() {
         const fs::path folder = where_.data / "exports" / "sounds";
         GameArchive *archive = archive_.get();
         const auto save = [archive, folder](const SoundEntry &e) {
+            if (!e.file.empty()) {
+                std::error_code ignored;
+                fs::create_directories(folder / "music", ignored);
+                fs::copy_file(e.file, folder / "music" / (file_stem(e.name) + ".at3"),
+                              fs::copy_options::overwrite_existing, ignored);
+                return;
+            }
             const ArchiveEntry *file = archive != nullptr ? archive->find(e.number) : nullptr;
             if (file == nullptr) return;
             if (e.music) {
@@ -2436,8 +2468,7 @@ void Window::text_page() {
             if (reading_font != nullptr) ImGui::PopFont();
         }
     } else {
-        ImGui::TextWrapped("The game's %zu lines of text, each in English, French, German, Italian and Spanish: the "
-                           "dialogue, the tutorial, the robots' parts, the in-game manual and the story's scripts. "
+        ImGui::TextWrapped("The game's %zu lines of text, each in English, French, German, Italian and Spanish. "
                            "Pick one to read it in every language; the PSP's buttons are drawn as the game shows them.",
                            total);
     }
@@ -2555,6 +2586,60 @@ void Window::unused_page() {
         ImGui::TextColored({1.f, 0.55f, 0.45f, 1.f}, "%s", title);
         if (step_font != nullptr) ImGui::PopFont();
     };
+
+    if (fib_ != nullptr && archive_ == nullptr) {
+        heading("Inside legoharrypotterpsp.fib (FUSE1.00)");
+        std::size_t compressed = 0u, uncompressed = 0u;
+        std::uint64_t total_unpacked = 0u;
+        std::uint32_t largest = 0u;
+        for (const FibEntry &entry : fib_->entries()) {
+            if (entry.compressed) ++compressed;
+            else ++uncompressed;
+            total_unpacked += entry.size;
+            if (entry.size > largest) largest = entry.size;
+        }
+        ImGui::TextWrapped("LEGO Harry Potter packs its models, levels, textures and localisation into one "
+                           "hash-indexed archive (FUSE1.00). File names are not stored inside; the game looks "
+                           "them up by inverted CRC-32 of their lowercase path.");
+        ImGui::BulletText("%zu indexed entries (%zu LZ-compressed, %zu stored raw)",
+                          fib_->entries().size(), compressed, uncompressed);
+        ImGui::BulletText("%.1f MB total unpacked data across all entries",
+                          static_cast<double>(total_unpacked) / 1048576.0);
+        ImGui::BulletText("Largest single file: %.2f MB", static_cast<double>(largest) / 1048576.0);
+
+        if (!tracks_.empty()) {
+            heading("Developers' filenames & typos (music)");
+            ImGui::TextWrapped("The %zu music files keep the exact names TT Fusion gave them on the disc, "
+                               "including spelling quirks like \"privit_drive\", \"diagon_ally\", "
+                               "\"gringots\", \"libray_restricted_section\" and \"voldermort\":",
+                               tracks_.size());
+            std::string list;
+            for (std::size_t i = 0; i < tracks_.size(); ++i) {
+                if (i != 0u) list += ", ";
+                list += tracks_[i].file.empty() ? tracks_[i].title : tracks_[i].file.filename().string();
+            }
+            ImGui::TextDisabled("%s", list.c_str());
+        }
+
+        heading("Cutscenes on the disc");
+        std::size_t cutscene_count = 0u;
+        for (const MovieFolder &folder : movies_) cutscene_count += folder.movies.size();
+        ImGui::TextWrapped("%zu FMV cutscenes organised into %zu folders (by year at Hogwarts). "
+                           "Open Movies from the Museum to watch them with sound.",
+                           cutscene_count, movies_.size());
+        if (ImGui::Button("Open Movies")) unused_open_ = false, open_movies_ = true;
+        ImGui::SameLine();
+        if (ImGui::Button("Open Sounds")) unused_open_ = false, sounds_open_ = true;
+
+        ImGui::PopTextWrapPos();
+        ImGui::EndChild();
+        ImGui::EndTabItem();
+        if (ImGui::BeginTabItem("Program's text", nullptr, shot_leftovers_ ? ImGuiTabItemFlags_SetSelected : 0))
+            ImGui::EndTabItem();
+        ImGui::EndTabBar();
+        ImGui::End();
+        return;
+    }
 
     heading("Europe's pieces, on an American disc");
     ImGui::TextWrapped("Rengoku II lets a friend without the game play along: the PSP sends a small program to theirs "

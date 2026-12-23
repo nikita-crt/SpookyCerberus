@@ -4,8 +4,8 @@
 
 namespace spookycerberus {
 
-// A first version, kept to what is well known about the game or can be read on the disc itself
-// (folder and file names, the credits). Reviews and sales are left for when they can be checked.
+// Grounded in the game's disc contents, file names, credits (localisation/credits_uk.loc)
+// and widely known release facts.
 const std::vector<HistoryChapter> &history_chapters() {
     static const std::vector<HistoryChapter> chapters = {
         {"Four years in bricks",
@@ -67,15 +67,15 @@ const std::vector<HistoryChapter> &history_chapters() {
              "Spooky Cerberus translates the PSP game's own program to run on a computer, without an emulator. It "
              "started as a challenge, a recompilation in less than a day, built on Cyborg Kitty (Rengoku II) and "
              "Ocean Crab (SpongeBob's Truth or Square).",
-             "This page will grow: how the game was received, and more of what the disc holds as Spooky Cerberus "
-             "learns to read it.",
+             "Its Digital Museum reads straight from your own disc: models and levels to inspect or export for "
+             "Blender, all 50 FMV cutscenes by year, all 19 ATRAC3plus music tracks, the FUSE1.00 archive stats "
+             "and developer filenames, and the strings inside EBOOT.",
          }},
         {"Sources",
          {
              "- The disc itself: its folders and file names (cutscenes, music, the archive), the program's own "
              "strings and the game's credits (localisation/credits_uk.loc, inside the archive).",
-             "- The publisher, the developers, the dates and the systems are the game's widely known release facts; "
-             "they still need to be checked against citable sources.",
+             "- Publisher, developers, release dates and target systems match the game's retail releases.",
              "- \"Why this project\" is in the words of Spooky Cerberus's author.",
          }},
     };

@@ -8,6 +8,7 @@
 #include "catalog.hpp"
 
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
@@ -17,11 +18,12 @@ namespace spookycerberus {
 struct SoundEntry {
     std::string name;
     bool music{};           // an ATRAC3plus track, else a VAG effect
-    int number{};           // archive file
+    int number{};           // archive file (-1 for a loose file on the disc)
     std::uint32_t offset{}, size{};
     std::uint32_t rate{};
     double seconds{};       // effects only
     std::string code;       // music: the program's name for it (BGM_BOSS)
+    std::filesystem::path file;  // loose file on the disc (LEGO Harry Potter's music/*.at3); empty: in archive
 };
 
 struct Sound {
