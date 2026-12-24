@@ -1,5 +1,5 @@
 {
-  "input": "/home/arce/proyectos/spongebob/EBOOT.ELF",
+  "input": "EBOOT.ELF",
   "sha256": "89339ba4b9bdaf22eb670c60a03c57313809fcfd8b293d221cd69e1c7972f4aa",
   "elf_type": 65440,
   "is_psp_prx": true,

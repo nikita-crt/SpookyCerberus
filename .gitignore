@@ -52,3 +52,6 @@ dumps/
 
 # Analysis reports psp_recomp writes from the game's EBOOT
 psp_report_*.csv
+
+# Local HDD build directory
+build-hdd/

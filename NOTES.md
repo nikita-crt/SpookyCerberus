@@ -186,7 +186,7 @@ no de código.
 ## Sesión 2026-09-29 (3) — extracción de assets + IoFileMgr mínimo
 
 ### Extracción de assets
-- ISO UMD en `/run/media/arce/BIG_GAMES/.../Spongebob_Truth_Or_Square_USA_PSP.iso`
+- ISO UMD en `/path/to/BIG_GAMES/.../Spongebob_Truth_Or_Square_USA_PSP.iso`
   (1.4 GB, ISO9660 en sector 16). `bsdtar` no lo lee; usado `pycdlib` (pip) para
   listar y extraer.
 - Extraído `PSP_GAME/` (1.3 GB, 968 archivos) a `profiles/spongebob/original/`.

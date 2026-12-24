@@ -17,7 +17,7 @@ else()
     set(LAUNCHER_PLATFORM platform_linux.cpp)
 endif()
 # Where "Check for updates" looks: a GitHub repository (owner/name), or "off".
-set(OCEANCRAB_UPDATE_REPO "santiagoarce-rgb/OceanCrab" CACHE STRING "GitHub repository the launcher updates from (off: no updates)")
+set(OCEANCRAB_UPDATE_REPO "nikita-crt/OceanCrab" CACHE STRING "GitHub repository the launcher updates from (off: no updates)")
 # models.cpp: the model viewer; it reads the packages with the engine's own code.
 add_executable(OceanCrab main.cpp setup.cpp iso_image.cpp update.cpp media.cpp models.cpp animation.cpp export.cpp history.cpp archive.cpp texts.cpp collection.cpp unused.cpp extract.cpp
                ${CMAKE_CURRENT_SOURCE_DIR}/../host/spongebob_pkg.cpp ${LAUNCHER_PLATFORM})

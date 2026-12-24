@@ -1,8 +1,8 @@
 # Spooky Cerberus — guía para Claude
 
 Recompilación estática (AOT) de **LEGO Harry Potter: Years 1-4** (PSP, `ULUS10500`, módulo `LEGOHarryPSP`). Es un
-**fork de Cyborg Kitty** (Rengoku II, `/home/arce/projects/CyborgKitty`), que a su vez es fork de **Ocean Crab**
-(SpongeBob, `/home/arce/projects/psp-recomp/PSPRecomp`): el traductor PSPRecomp, el renderer Vulkan, la ventana SDL,
+**fork de Cyborg Kitty** (Rengoku II, `../CyborgKitty`), que a su vez es fork de **Ocean Crab**
+(SpongeBob, `../PSPRecomp`): el traductor PSPRecomp, el renderer Vulkan, la ventana SDL,
 el menú F1, el audio SAS y la tarjeta de memoria vienen de ahí.
 
 ## Reglas

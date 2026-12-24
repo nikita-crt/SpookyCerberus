@@ -309,7 +309,7 @@ Online co-op needs this same version on both computers.
 - **Light rays**: sunlight comes down from the surface, and rocks and buildings cast shafts of shadow through the water.
 - Both are drawn before the HUD, so it stays clean, and cost about 1 ms of GPU together (GTX 1650). They are off until you move their sliders, and choosing a look leaves them as they are. Not yet in split-screen co-op.
 
-![Jellyfish Fields and SpongeBob's house, without (left) and with ambient occlusion and light rays (right)](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.18.2/docs/assets/screenshots/ambient-occlusion.jpg)
+![Jellyfish Fields and SpongeBob's house, without (left) and with ambient occlusion and light rays (right)](https://github.com/nikita-crt/OceanCrab/raw/v0.18.2/docs/assets/screenshots/ambient-occlusion.jpg)
 
 ## 0.18.1 — Shaders of your own
 
@@ -321,7 +321,7 @@ Online co-op needs this same version on both computers.
 - The folder starts with four examples to play with: **crt** (curved glass, scanlines, glow), **comic** (ink outlines, flat colors), **possessed** (red ghosts trail everything, the picture tears and flickers) and **underwater** (written the Shadertoy way: the picture sways under rippling light). Its README explains everything a shader can use.
 - Shaders compile with [glslang](https://github.com/KhronosGroup/glslang), built into the game: nothing else to install.
 
-![Four example shaders: crt, comic, possessed and underwater](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.18.1/docs/assets/screenshots/user-shaders.jpg)
+![Four example shaders: crt, comic, possessed and underwater](https://github.com/nikita-crt/OceanCrab/raw/v0.18.1/docs/assets/screenshots/user-shaders.jpg)
 
 ## 0.18.0 — Scary looks and ReShade shaders
 
@@ -332,11 +332,11 @@ Online co-op needs this same version on both computers.
 - **Three new effects**, also on their own sliders: **Tint** (washes the picture in a color you pick, keeping its light and shade), **Warp** (the picture wobbles slowly, as if under water or in a fever) and **Heartbeat** (the corners darken with a heartbeat, about 70 a minute). Photo mode has them too.
 - **ReShade shaders on top of the game.** The game draws with Vulkan, so [vkBasalt](https://github.com/DadSchoorse/vkBasalt) on Linux loads ReShade's `.fx` effects over it (sharpening, bloom, film looks, glitches…): `ENABLE_VKBASALT=1 ./OceanCrab-x86_64.AppImage`. The README has a sample `vkBasalt.conf`. On Windows, [ReShade](https://reshade.me) on `engine\SpongeBobNative.exe` in Vulkan mode should work the same way (not tried yet).
 
-![Six scary looks: Nightmare, Haunted VHS, Ashen Fog, Blood Moon, Drowned and Night Vision](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.18.0/docs/assets/screenshots/scary-looks.jpg)
+![Six scary looks: Nightmare, Haunted VHS, Ashen Fog, Blood Moon, Drowned and Night Vision](https://github.com/nikita-crt/OceanCrab/raw/v0.18.0/docs/assets/screenshots/scary-looks.jpg)
 
-![The post-processing settings with the scary looks, over Blood Moon](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.18.0/docs/assets/screenshots/post-process-menu.jpg)
+![The post-processing settings with the scary looks, over Blood Moon](https://github.com/nikita-crt/OceanCrab/raw/v0.18.0/docs/assets/screenshots/post-process-menu.jpg)
 
-![vkBasalt over the game. Left: CAS, MagicBloom and FilmicPass. Right: Glitch.fx](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.18.0/docs/assets/screenshots/reshade-vkbasalt.jpg)
+![vkBasalt over the game. Left: CAS, MagicBloom and FilmicPass. Right: Glitch.fx](https://github.com/nikita-crt/OceanCrab/raw/v0.18.0/docs/assets/screenshots/reshade-vkbasalt.jpg)
 
 ### Fixes
 - When the launcher refuses an EBOOT it now says why: the file has the wrong size, or the right size with different contents (a modified or patched copy of the game).
@@ -352,12 +352,12 @@ Online co-op needs this same version on both computers: 0.17.2 cannot play with 
 
 | | |
 |:---:|:---:|
-| ![Rock Bottom's beta scenery](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.17.2/docs/assets/screenshots/rock-bottom-beta.jpg) | ![The final Rock Bottom at the same spot](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.17.2/docs/assets/screenshots/rock-bottom-final.jpg) |
+| ![Rock Bottom's beta scenery](https://github.com/nikita-crt/OceanCrab/raw/v0.17.2/docs/assets/screenshots/rock-bottom-beta.jpg) | ![The final Rock Bottom at the same spot](https://github.com/nikita-crt/OceanCrab/raw/v0.17.2/docs/assets/screenshots/rock-bottom-final.jpg) |
 | Rock Bottom, beta scenery | Final |
 
-![Four levels as scale models: st01, SpongeBob's house with the roof cut away, Bikini Bottom and Rock Bottom's beta scenery](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.17.2/docs/assets/screenshots/level-models.jpg)
+![Four levels as scale models: st01, SpongeBob's house with the roof cut away, Bikini Bottom and Rock Bottom's beta scenery](https://github.com/nikita-crt/OceanCrab/raw/v0.17.2/docs/assets/screenshots/level-models.jpg)
 
-![The level viewer in the launcher](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.17.2/docs/assets/screenshots/level-viewer.png)
+![The level viewer in the launcher](https://github.com/nikita-crt/OceanCrab/raw/v0.17.2/docs/assets/screenshots/level-viewer.png)
 
 ### Fixes
 - The model viewer draws level meshes as bright as the game does (the PSP doubles their vertex colours).
@@ -373,10 +373,10 @@ Online co-op needs this same version on both computers: 0.17.1 cannot play with 
 
 | | |
 |:---:|:---:|
-| ![The model viewer, showing a cut Squidward with a hockey stick](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.17.1/docs/assets/screenshots/model-viewer.png) | ![Incoming!! on its prototype terrain](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.17.1/docs/assets/screenshots/incoming-prototype.jpg) |
+| ![The model viewer, showing a cut Squidward with a hockey stick](https://github.com/nikita-crt/OceanCrab/raw/v0.17.1/docs/assets/screenshots/model-viewer.png) | ![Incoming!! on its prototype terrain](https://github.com/nikita-crt/OceanCrab/raw/v0.17.1/docs/assets/screenshots/incoming-prototype.jpg) |
 | The model viewer | Incoming!! on its prototype terrain |
 
-![Cut models: a blue SpongeBob, a fish from the Check Please! crowd, and two builds of SpongeBob's head](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.17.1/docs/assets/screenshots/cut-models.jpg)
+![Cut models: a blue SpongeBob, a fish from the Check Please! crowd, and two builds of SpongeBob's head](https://github.com/nikita-crt/OceanCrab/raw/v0.17.1/docs/assets/screenshots/cut-models.jpg)
 
 ### Fixes
 - Packages that Ocean Crab builds for the lost levels are now compressed, as the game's own are, so they take far less memory.
@@ -396,9 +396,9 @@ Online co-op needs this same version on both computers: 0.17.0 cannot play with 
 
 | | |
 |:---:|:---:|
-| ![st01](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.17.0/docs/assets/screenshots/cut-st01.jpg) | ![dkf1, the kelp forest](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.17.0/docs/assets/screenshots/cut-dkf1.jpg) |
+| ![st01](https://github.com/nikita-crt/OceanCrab/raw/v0.17.0/docs/assets/screenshots/cut-st01.jpg) | ![dkf1, the kelp forest](https://github.com/nikita-crt/OceanCrab/raw/v0.17.0/docs/assets/screenshots/cut-dkf1.jpg) |
 | st01 | dkf1 |
-| ![dbb1, an early Bikini Bottom](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.17.0/docs/assets/screenshots/cut-dbb1.jpg) | ![dbb1](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.17.0/docs/assets/screenshots/cut-dbb1-street.jpg) |
+| ![dbb1, an early Bikini Bottom](https://github.com/nikita-crt/OceanCrab/raw/v0.17.0/docs/assets/screenshots/cut-dbb1.jpg) | ![dbb1](https://github.com/nikita-crt/OceanCrab/raw/v0.17.0/docs/assets/screenshots/cut-dbb1-street.jpg) |
 | dbb1 | dbb1 |
 
 ### Fixes

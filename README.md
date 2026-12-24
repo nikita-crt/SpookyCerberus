@@ -12,7 +12,7 @@ The game's MIPS code is translated to C++ ahead of time and compiled for your CP
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
 ![Vulkan](https://img.shields.io/badge/graphics-Vulkan-AC162C?logo=vulkan&logoColor=white)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Built on Cyborg Kitty](https://img.shields.io/badge/built%20on-Cyborg%20Kitty-b0306a)](https://github.com/santiagoarce-rgb/CyborgKitty)
+[![Built on Cyborg Kitty](https://img.shields.io/badge/built%20on-Cyborg%20Kitty-b0306a)](https://github.com/nikita-crt/CyborgKitty)
 
 [Status](#status) · [Screenshots](#screenshots) · [How it works](#how-it-works) · [Building from source](#building-from-source) · [Roadmap](#roadmap) · [Credits](#credits)
 
@@ -29,8 +29,8 @@ the only game on it. Years later the game was remastered, but the PSP version wa
 of giving that version the respect it deserves.
 
 It started as a challenge: a recomp in less than a day. It is a fork of
-**[Cyborg Kitty](https://github.com/santiagoarce-rgb/CyborgKitty)** (Rengoku II), which in turn is a fork of
-**[Ocean Crab](https://github.com/santiagoarce-rgb/OceanCrab)** (SpongeBob's Truth or Square). It reuses their runtime:
+**[Cyborg Kitty](https://github.com/nikita-crt/CyborgKitty)** (Rengoku II), which in turn is a fork of
+**[Ocean Crab](https://github.com/nikita-crt/OceanCrab)** (SpongeBob's Truth or Square). It reuses their runtime:
 - the PSPRecomp translator;
 - the Vulkan renderer for the PSP's graphics chip;
 - the SDL window, the F1 menu and controls;
@@ -97,7 +97,7 @@ the GE command lists with Vulkan.
 > model (to turn around and export for Blender), the 50 cutscenes with their sound, and your own scans. The formats
 > are in `docs/formats/legohp.md`. Packaged, it is `SpookyCerberus-x86_64.AppImage` (Linux) or
 > `SpookyCerberus-Setup.exe` (Windows), from the
-> [releases](https://github.com/santiagoarce-rgb/SpookyCerberus/releases) once there is one: nothing from the game
+> [releases](https://github.com/nikita-crt/SpookyCerberus/releases) once there is one: nothing from the game
 > is inside, it compiles your own copy.
 
 ### 1. Prepare your game files
@@ -116,7 +116,7 @@ profiles/legohp/original/
 ### 2. Build the translator
 
 ```bash
-git clone https://github.com/santiagoarce-rgb/SpookyCerberus.git
+git clone https://github.com/nikita-crt/SpookyCerberus.git
 cd SpookyCerberus
 cmake -S . -B out/spooky -G Ninja -DCMAKE_BUILD_TYPE=Release -DPSPRECOMP_PROFILE=legohp -DPSPRECOMP_NATIVE_CPU=ON
 cmake --build out/spooky --target psp_recomp
@@ -155,7 +155,7 @@ F1 opens the settings menu.
 
 ## Credits
 
-- **[Cyborg Kitty](https://github.com/santiagoarce-rgb/CyborgKitty)** and **[Ocean Crab](https://github.com/santiagoarce-rgb/OceanCrab) / PSPRecomp**:
+- **[Cyborg Kitty](https://github.com/nikita-crt/CyborgKitty)** and **[Ocean Crab](https://github.com/nikita-crt/OceanCrab) / PSPRecomp**:
   the translator and the runtime this project stands on.
 - The renderer, SDL layer and SAS audio come, through Ocean Crab, from
   [elmasas/lcs-recomp](https://github.com/elmasas/lcs-recomp) (MIT).
