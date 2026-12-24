@@ -5,6 +5,7 @@
 // the archive's PNGs. A picture found several times is listed once.
 
 #include "archive.hpp"
+#include "fib.hpp"
 #include "media.hpp"
 
 #include <atomic>
@@ -31,12 +32,16 @@ struct TextureEntry {
     // Packed (lz.hpp): offset and size are the packed block's; the picture is at `inner` in it, `inner_size` long.
     bool packed{};
     std::uint32_t inner{}, inner_size{};
+    // LEGO Harry Potter (.btga inside FUSE1.00 archive).
+    bool is_btga{};
+    std::uint32_t fib_hash{};
 };
 
 class TextureLibrary {
 public:
     // Reads the whole archive on a thread of its own; `archive` must outlive it.
     explicit TextureLibrary(GameArchive &archive);
+    explicit TextureLibrary(FibArchive &archive);
     ~TextureLibrary();
     [[nodiscard]] bool ready() const { return ready_; }
     [[nodiscard]] float progress() const { return progress_; }
@@ -47,7 +52,9 @@ public:
 
 private:
     void scan();
-    GameArchive &archive_;
+    void scan_fib();
+    GameArchive *archive_{};
+    FibArchive *fib_{};
     std::vector<TextureEntry> entries_;
     std::atomic<bool> ready_{false}, stop_{false};
     std::atomic<float> progress_{0.f};

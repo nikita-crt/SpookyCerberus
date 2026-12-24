@@ -1,5 +1,7 @@
 #include "textures.hpp"
 
+#include "fnmdl.hpp"
+
 #include "lz.hpp"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -194,7 +196,8 @@ std::vector<std::uint8_t> encode_png(const Image &image) {
     return png;
 }
 
-TextureLibrary::TextureLibrary(GameArchive &archive) : archive_(archive) { thread_ = std::thread([this] { scan(); }); }
+TextureLibrary::TextureLibrary(GameArchive &archive) : archive_(&archive) { thread_ = std::thread([this] { scan(); }); }
+TextureLibrary::TextureLibrary(FibArchive &archive) : fib_(&archive) { thread_ = std::thread([this] { scan_fib(); }); }
 
 TextureLibrary::~TextureLibrary() {
     stop_ = true;
@@ -202,13 +205,17 @@ TextureLibrary::~TextureLibrary() {
 }
 
 void TextureLibrary::scan() {
+    if (archive_ == nullptr) {
+        ready_ = true;
+        return;
+    }
     std::map<std::pair<std::size_t, std::size_t>, std::size_t> seen;  // (hash, size) -> place in entries_
-    const auto &files = archive_.entries();
+    const auto &files = archive_->entries();
     for (std::size_t f = 0u; f < files.size() && !stop_; ++f) {
         progress_ = static_cast<float>(f) / static_cast<float>(files.size());
         const ArchiveEntry &file = files[f];
         if (file.is("PSMF") || file.is("RIFF")) continue;  // movies and music
-        const std::vector<std::uint8_t> bytes = archive_.read(file);
+        const std::vector<std::uint8_t> bytes = archive_->read(file);
         if (bytes.empty()) continue;
         if (file.is("\x89PNG")) {
             int width = 0, height = 0, channels = 0;
@@ -304,10 +311,71 @@ void TextureLibrary::scan() {
     ready_ = true;
 }
 
+void TextureLibrary::scan_fib() {
+    if (fib_ == nullptr) {
+        ready_ = true;
+        return;
+    }
+    const std::vector<FibEntry> files = fib_->entries();
+    for (std::size_t f = 0u; f < files.size() && !stop_; ++f) {
+        progress_ = static_cast<float>(f) / static_cast<float>(files.size());
+        const FibEntry &file = files[f];
+        if (file.size < 0x64u) continue;
+        const std::vector<std::uint8_t> bytes = fib_->read(file);
+        if (bytes.size() < 0x64u) continue;
+        const auto rd32 = [&](std::size_t at) -> std::uint32_t {
+            return static_cast<std::uint32_t>(bytes[at]) | (static_cast<std::uint32_t>(bytes[at + 1u]) << 8u) |
+                   (static_cast<std::uint32_t>(bytes[at + 2u]) << 16u) |
+                   (static_cast<std::uint32_t>(bytes[at + 3u]) << 24u);
+        };
+        const auto rd16 = [&](std::size_t at) -> int {
+            return static_cast<int>(bytes[at] | (bytes[at + 1u] << 8u));
+        };
+        if (rd32(0u) != 3u || rd32(8u) != 0x50u) continue;
+        const std::uint32_t fmt = rd32(20u);
+        if (fmt != 4u && fmt != 5u) continue;
+        const int width = rd16(0x40u);
+        const int height = rd16(0x42u);
+        if (width <= 0 || height <= 0 || width > 1024 || height > 1024) continue;
+
+        char hex[16];
+        std::snprintf(hex, sizeof hex, "%08X", file.hash);
+        const bool is_square = (width == height);
+        const TextureGroup group = (width >= 256 && height >= 128 && !is_square)
+                                       ? TextureGroup::Screens
+                                       : (is_square ? TextureGroup::Models : TextureGroup::Other);
+        TextureEntry entry;
+        entry.name = std::string(hex);
+        entry.group = group;
+        entry.number = static_cast<int>(f);
+        entry.size = file.size;
+        entry.width = width;
+        entry.height = height;
+        entry.format = (fmt == 4u) ? "16 colours (.btga)" : "256 colours (.btga)";
+        entry.copies = 1;
+        entry.is_btga = true;
+        entry.fib_hash = file.hash;
+        entries_.push_back(std::move(entry));
+    }
+    std::stable_sort(entries_.begin(), entries_.end(),
+                     [](const TextureEntry &a, const TextureEntry &b) { return a.group < b.group; });
+    progress_ = 1.f;
+    ready_ = true;
+}
+
 std::optional<Image> TextureLibrary::decode(const TextureEntry &entry) const {
-    const ArchiveEntry *file = archive_.find(entry.number);
+    if (entry.is_btga) {
+        if (fib_ == nullptr) return std::nullopt;
+        const FibEntry *file = fib_->find(entry.fib_hash);
+        if (file == nullptr) return std::nullopt;
+        const std::vector<std::uint8_t> bytes = fib_->read(*file);
+        if (bytes.empty()) return std::nullopt;
+        return decode_btga(bytes.data(), bytes.size());
+    }
+    if (archive_ == nullptr) return std::nullopt;
+    const ArchiveEntry *file = archive_->find(entry.number);
     if (file == nullptr) return std::nullopt;
-    const std::vector<std::uint8_t> bytes = archive_.read(*file, entry.offset, entry.size);
+    const std::vector<std::uint8_t> bytes = archive_->read(*file, entry.offset, entry.size);
     if (bytes.empty()) return std::nullopt;
     if (entry.format == "PNG") {
         int width = 0, height = 0, channels = 0;

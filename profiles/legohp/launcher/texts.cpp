@@ -1,5 +1,6 @@
 #include "texts.hpp"
 
+#include <cctype>
 #include <cstring>
 
 namespace spookycerberus {
@@ -132,6 +133,132 @@ std::string plain_text(const std::string &text) {
     for (const auto &[code, words] : kButtons)
         for (std::size_t at = out.find(code); at != std::string::npos; at = out.find(code, at)) out.replace(at, 3, words);
     return out;
+}
+
+namespace {
+
+std::string latin1_to_utf8(const std::uint8_t *p, std::size_t len) {
+    std::string out;
+    out.reserve(len + len / 8u);
+    for (std::size_t i = 0; i < len; ++i) {
+        const std::uint8_t c = p[i];
+        if (c == '\r') continue;
+        put_utf8(out, c);
+    }
+    return out;
+}
+
+// TT Fusion .loc file: starts with u32 key_off (8), u32 val_off, then null-terminated Latin-1 strings.
+std::vector<std::string> parse_loc_entries(const std::vector<std::uint8_t> &bytes) {
+    std::vector<std::string> out;
+    if (bytes.size() < 12u) return out;
+    const std::uint32_t key_off = u32(bytes.data());
+    const std::uint32_t val_off = u32(bytes.data() + 4u);
+    if (key_off != 8u || val_off >= bytes.size()) {
+        // Fallback: split printable null-terminated chunks.
+        std::size_t start = 0u;
+        for (std::size_t i = 0u; i <= bytes.size(); ++i) {
+            if (i == bytes.size() || bytes[i] == 0u) {
+                if (i > start) out.push_back(latin1_to_utf8(bytes.data() + start, i - start));
+                start = i + 1u;
+            }
+        }
+        return out;
+    }
+    std::size_t pos = val_off;
+    while (pos < bytes.size()) {
+        std::size_t end = pos;
+        while (end < bytes.size() && bytes[end] != 0u) ++end;
+        if (end > pos) out.push_back(latin1_to_utf8(bytes.data() + pos, end - pos));
+        pos = end + 1u;
+    }
+    return out;
+}
+
+}  // namespace
+
+std::vector<TextBook> read_fib_texts(FibArchive &archive) {
+    std::vector<TextBook> books;
+    struct LocLang {
+        const char *code;
+        int slot;  // index into kLanguageNames (0..4), or -1 for standalone book
+        const char *label;
+    };
+    static constexpr LocLang kLangs[] = {
+        {"uk", 0, "English (UK)"},
+        {"us", 0, "English (US)"},
+        {"fr", 1, "French"},
+        {"de", 2, "German"},
+        {"it", 3, "Italian"},
+        {"es", 4, "Spanish"},
+        {"da", -1, "Danish"},
+    };
+    static const char *const kStems[] = {
+        "credits", "text", "game", "main", "ui", "frontend", "menu", "menus", "hud", "help",
+        "tutorial", "story", "system", "common", "global", "misc", "spells", "potions", "items",
+    };
+
+    for (const char *stem : kStems) {
+        TextBook merged;
+        merged.title = std::string(stem);
+        if (!merged.title.empty()) merged.title[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(merged.title[0])));
+        merged.about = "localisation/" + std::string(stem) + "_*.loc (FUSE1.00 archive)";
+        std::vector<std::string> base_lines;
+
+        for (const LocLang &lang : kLangs) {
+            const std::string path = std::string("localisation/") + stem + "_" + lang.code + ".loc";
+            const std::vector<std::uint8_t> bytes = archive.read(path);
+            if (bytes.empty()) continue;
+            // Skip duplicate US file if UK already populated English.
+            if (std::strcmp(lang.code, "us") == 0 && !merged.lines.empty() && !merged.lines[0].text[0].empty()) {
+                continue;
+            }
+            const std::vector<std::string> raw = parse_loc_entries(bytes);
+            if (raw.empty()) continue;
+
+            // Split multi-line blocks (like credits) into readable lines grouped in chunks.
+            std::vector<std::string> chunks;
+            for (const std::string &block : raw) {
+                std::string cur;
+                std::size_t line_count = 0u;
+                for (std::size_t i = 0u; i <= block.size(); ++i) {
+                    if (i == block.size() || block[i] == '\n') {
+                        if (!cur.empty()) {
+                            chunks.push_back(cur);
+                            cur.clear();
+                        }
+                        ++line_count;
+                        continue;
+                    }
+                    cur += block[i];
+                }
+                (void)line_count;
+            }
+            if (chunks.empty()) continue;
+
+            if (lang.slot < 0) {
+                TextBook extra;
+                extra.title = merged.title + " (" + lang.label + ")";
+                extra.about = path;
+                for (std::size_t i = 0u; i < chunks.size(); ++i) {
+                    TextLine line;
+                    line.record = static_cast<int>(i);
+                    line.text[0] = chunks[i];
+                    extra.lines.push_back(std::move(line));
+                }
+                books.push_back(std::move(extra));
+                continue;
+            }
+
+            if (merged.lines.size() < chunks.size()) merged.lines.resize(chunks.size());
+            for (std::size_t i = 0u; i < chunks.size(); ++i) {
+                merged.lines[i].record = static_cast<int>(i);
+                merged.lines[i].text[lang.slot] = chunks[i];
+            }
+        }
+        if (!merged.lines.empty()) books.push_back(std::move(merged));
+    }
+    return books;
 }
 
 }  // namespace spookycerberus

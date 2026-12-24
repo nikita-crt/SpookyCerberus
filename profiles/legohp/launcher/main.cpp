@@ -1389,7 +1389,10 @@ void Window::archive_note() {
 
 // Every picture in the game: a list on the left, a gallery or the picked one on the right.
 void Window::texture_page() {
-    if (textures_ == nullptr && archive_ != nullptr) textures_ = std::make_unique<TextureLibrary>(*archive_);
+    if (textures_ == nullptr) {
+        if (archive_ != nullptr) textures_ = std::make_unique<TextureLibrary>(*archive_);
+        else if (fib_ != nullptr) textures_ = std::make_unique<TextureLibrary>(*fib_);
+    }
     const ImGuiViewport *view = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(view->Pos);
     ImGui::SetNextWindowSize(view->Size);
@@ -1585,14 +1588,15 @@ void Window::museum_page() {
         bool shown;
     };
     const bool disc = archive_ != nullptr;
+    const bool has_fib = fib_ != nullptr;
     const bool has_sounds = disc || !tracks_.empty();
-    const bool has_unused = disc || fib_ != nullptr;
+    const bool has_unused = disc || has_fib;
     const Room rooms[] = {
         {"History", "The story of LEGO Harry Potter: Years 1-4: two studios, four years at Hogwarts, and the PSP version the remaster left behind.", &history_open_, true},
-        {"Models", "Every 3D model in the game: characters, creatures, props and pickups, to turn around and export for Blender.", &models_open_, fib_ != nullptr},
+        {"Models", "Every 3D model in the game: characters, creatures, props and pickups, to turn around and export for Blender.", &models_open_, has_fib},
         {"Sounds", "A sound test: the game's 19 ATRAC3plus music tracks, to hear and save as .at3.", &sounds_open_, has_sounds},
-        {"Text", "Every line of text in five languages: dialogue, menus, tutorials and story scripts.", &texts_open_, disc},
-        {"Textures", "Every picture: menus, screens, fonts, the levels' and the models' textures. Save them as PNG.", &textures_open_, disc},
+        {"Text", "The game's credits & localisation text across every language on the disc, to read and save as UTF-8.", &texts_open_, disc || has_fib},
+        {"Textures", "Every picture in the game archive (.btga): screens, sprites and model textures, to browse and save as PNG.", &textures_open_, disc || has_fib},
         {"Movies", "Every cutscene in the game, year by year, with its sound.", &open_movies_, !movies_.empty()},
         {"Unused", "Inside the disc's archive and program: FUSE1.00 stats, developer typos, and strings left in EBOOT.", &unused_open_, has_unused},
         {"Your collection", "Your own scans or photos of the box, the manual and the UMD, kept here.", &scans_open_, true},
@@ -2359,9 +2363,14 @@ void Window::game_text(const std::string &text, float width) {
 
 // Every line of text: a list on the left (book, language, search), the picked one in every language on the right.
 void Window::text_page() {
-    if (!texts_read_ && archive_ != nullptr) {
-        books_ = read_texts(*archive_);
-        texts_read_ = true;
+    if (!texts_read_) {
+        if (archive_ != nullptr) {
+            books_ = read_texts(*archive_);
+            texts_read_ = true;
+        } else if (fib_ != nullptr) {
+            books_ = read_fib_texts(*fib_);
+            texts_read_ = true;
+        }
     }
     const ImGuiViewport *view = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(view->Pos);

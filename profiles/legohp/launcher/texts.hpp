@@ -10,6 +10,7 @@
 // Some characters are the game font's own: the PSP's buttons and a few signs.
 
 #include "archive.hpp"
+#include "fib.hpp"
 
 #include <array>
 #include <string>
@@ -32,6 +33,7 @@ struct TextBook {
 };
 
 std::vector<TextBook> read_texts(GameArchive &archive);
+std::vector<TextBook> read_fib_texts(FibArchive &archive);
 // The text with the buttons written out ("(Circle)"), for lists and files.
 std::string plain_text(const std::string &text);
 
