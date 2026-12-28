@@ -4,7 +4,7 @@ What makes online co-op's room codes work. The host gets a six-letter code, the 
 it, and this server tells each game where the other one is. The two games then connect straight to
 each other over UDP; no game traffic comes through here, so it fits easily in Cloudflare's free plan.
 
-How the games find each other is in `profiles/spongebob/host/spongebob_rooms.hpp`. Some networks
+How the games find each other is in `profiles/legohp/host/spongebob_rooms.hpp`. Some networks
 (mobile data, some schools and offices) never allow a direct connection: those players join by
 address over a VPN such as Tailscale, as before.
 

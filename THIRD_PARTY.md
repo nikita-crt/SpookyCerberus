@@ -7,7 +7,7 @@ open-source projects below. Their copyright notices are preserved in
 | Project | License | Used for | Where |
 |---|---|---|---|
 | [PSPRecomp](https://github.com/jessicanataliagta/PSPRecomp) | MIT — © 2026 PSPRecomp contributors | Recompilation framework: Allegrex decoder, ELF/PRX loader, guest memory, runtime dispatch, analyzer and code generator | `include/psprecomp/`, `src/`, `tools/`, `tests/` |
-| [lcs-recomp](https://github.com/elmasas/lcs-recomp) | MIT — © 2026 PSPRecomp contributors / elmasas | Host layer: Vulkan GE renderer, SDL2 window and input, SAS audio mixer, render configuration | `profiles/spongebob/host/` |
+| [lcs-recomp](https://github.com/elmasas/lcs-recomp) | MIT — © 2026 PSPRecomp contributors / elmasas | Host layer: Vulkan GE renderer, SDL2 window and input, SAS audio mixer, render configuration | `profiles/legohp/host/` |
 | [Yakumo](https://github.com/TeamGDB/Yakumo) | MIT — © 2026 PSPRecomp contributors, Yakumo contributors | Technical reference for PSP static recompilation (no code copied) | — |
 
 ## Build-time dependencies

@@ -1,5 +1,5 @@
 // ImportSymbols.java
-// Apply profiles/spongebob/analysis/symbols/symbols.csv (tools/symbolize) to the
+// Apply profiles/legohp/analysis/symbols/symbols.csv (tools/symbolize) to the
 // open program: creates/renames functions and puts "Class::Method" names in a
 // Ghidra class namespace. Assumes the program is loaded at the runtime base
 // (0x08804000), the same addresses the CSV uses.

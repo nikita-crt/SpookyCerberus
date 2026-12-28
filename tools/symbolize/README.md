@@ -4,7 +4,7 @@ Names functions and classes of the EBOOT using only information that is already
 in the binary. Run it after generating the analysis reports:
 
 ```bash
-tools/symbolize/run.sh            # uses out/crab; writes profiles/spongebob/analysis/symbols/
+tools/symbolize/run.sh            # uses out/crab; writes profiles/legohp/analysis/symbols/
 ```
 
 `run.sh` builds `dump_image`, which loads and relocates the EBOOT exactly like the
