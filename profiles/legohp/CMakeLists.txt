@@ -4,6 +4,7 @@
 # from elmasas/lcs-recomp (MIT). Opción A: no FFmpeg — sceAtrac3plus is stubbed.
 
 set(SPONGEBOB_PROFILE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+set(CRAB_CORE_HOST "${CMAKE_SOURCE_DIR}/crab-core/host")
 
 # Explicit source list (no GLOB) so we control exactly what compiles and keep
 # GTA-specific files out of the build by default.
@@ -16,20 +17,20 @@ set(SPONGEBOB_HOST_SOURCES
     host/display_window_sdl.cpp
     host/spongebob_render_config.cpp
     host/spongebob_post_process.cpp
-    host/spongebob_accessibility.cpp
+    ${CRAB_CORE_HOST}/spongebob_accessibility.cpp
     host/spongebob_gamepad.cpp
     host/spongebob_texture_pack.cpp
     host/spongebob_user_shader.cpp
     host/spongebob_runtime_log.cpp
     host/spongebob_savedata.cpp
     host/spongebob_adhoc.cpp
-    host/spongebob_frame_limit.cpp
-    host/spongebob_audio_output.cpp
+    ${CRAB_CORE_HOST}/spongebob_frame_limit.cpp
+    ${CRAB_CORE_HOST}/spongebob_audio_output.cpp
     host/spongebob_sas.cpp
     host/spongebob_menu.cpp
     host/spongebob_keymap.cpp
     host/spongebob_photo.cpp
-    host/spongebob_texture_inspector.cpp
+    ${CRAB_CORE_HOST}/spongebob_texture_inspector.cpp
     host/spongebob_rooms.cpp
     host/rengoku_stubs.cpp
     host/rengoku_atrac.cpp
@@ -46,7 +47,7 @@ set(SPONGEBOB_HOST_SOURCES
 )
 
 add_executable(LegoHPNative ${SPONGEBOB_HOST_SOURCES})
-target_include_directories(LegoHPNative PRIVATE host)
+target_include_directories(LegoHPNative PRIVATE host "${CRAB_CORE_HOST}")
 target_compile_definitions(LegoHPNative PRIVATE
     SPONGEBOB_ANALYSIS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/analysis")
 target_link_libraries(LegoHPNative PRIVATE psprecomp_core)
@@ -156,18 +157,18 @@ add_custom_command(
     OUTPUT ${SPONGEBOB_GE_SPV_HEADER}
     COMMAND ${CMAKE_COMMAND}
         -DGLSLANG=${SPONGEBOB_GLSLANG}
-        -DVERT=${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/ge.vert
-        -DFRAG=${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/ge.frag
-        -DPOST_VERT=${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/post.vert
-        -DPOST_FRAG=${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/post.frag
+        -DVERT=${CRAB_CORE_HOST}/vulkan/ge.vert
+        -DFRAG=${CRAB_CORE_HOST}/vulkan/ge.frag
+        -DPOST_VERT=${CRAB_CORE_HOST}/vulkan/post.vert
+        -DPOST_FRAG=${CRAB_CORE_HOST}/vulkan/post.frag
         -DOUT=${SPONGEBOB_GE_SPV_HEADER}
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/embed_spirv.cmake
+        -P ${CRAB_CORE_HOST}/vulkan/embed_spirv.cmake
     DEPENDS
-        ${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/ge.vert
-        ${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/ge.frag
-        ${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/post.vert
-        ${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/post.frag
-        ${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/embed_spirv.cmake
+        ${CRAB_CORE_HOST}/vulkan/ge.vert
+        ${CRAB_CORE_HOST}/vulkan/ge.frag
+        ${CRAB_CORE_HOST}/vulkan/post.vert
+        ${CRAB_CORE_HOST}/vulkan/post.frag
+        ${CRAB_CORE_HOST}/vulkan/embed_spirv.cmake
     COMMENT "Compiling Vulkan GE shaders"
     VERBATIM)
 add_custom_target(spongebob_ge_spirv DEPENDS ${SPONGEBOB_GE_SPV_HEADER})
@@ -176,8 +177,8 @@ set(SPONGEBOB_FONT_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/fonts/subtitle_f
 add_custom_command(
     OUTPUT ${SPONGEBOB_FONT_HEADER}
     COMMAND ${CMAKE_COMMAND} -DFONT=${imgui_SOURCE_DIR}/misc/fonts/Roboto-Medium.ttf -DOUT=${SPONGEBOB_FONT_HEADER}
-        -DNAME=kSubtitleFont -P ${CMAKE_CURRENT_SOURCE_DIR}/host/embed_font.cmake
-    DEPENDS ${imgui_SOURCE_DIR}/misc/fonts/Roboto-Medium.ttf ${CMAKE_CURRENT_SOURCE_DIR}/host/embed_font.cmake
+        -DNAME=kSubtitleFont -P ${CRAB_CORE_HOST}/embed_font.cmake
+    DEPENDS ${imgui_SOURCE_DIR}/misc/fonts/Roboto-Medium.ttf ${CRAB_CORE_HOST}/embed_font.cmake
     COMMENT "Embedding the subtitle font"
     VERBATIM)
 add_custom_target(spongebob_subtitle_font DEPENDS ${SPONGEBOB_FONT_HEADER})
