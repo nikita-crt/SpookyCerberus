@@ -1,0 +1,3 @@
+[submodule "crab-core"]
+	path = crab-core
+	url = https://github.com/nikita-crt/crab-core.git

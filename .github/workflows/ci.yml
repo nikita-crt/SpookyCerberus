@@ -30,6 +30,8 @@ jobs:
             glslang sdl2-compat spirv-tools pkgconf ffmpeg
 
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Configure
         # No game files in CI: the legohp profile builds without the
