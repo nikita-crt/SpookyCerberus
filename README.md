@@ -12,6 +12,7 @@ The game's MIPS code is translated to C++ ahead of time and compiled for your CP
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
 ![Vulkan](https://img.shields.io/badge/graphics-Vulkan-AC162C?logo=vulkan&logoColor=white)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Crab Recomps](https://img.shields.io/badge/Crab%20Recomps-PSP-e8453c)](https://github.com/topics/crab-recomps)
 [![Built on Cyborg Kitty](https://img.shields.io/badge/built%20on-Cyborg%20Kitty-b0306a)](https://github.com/nikita-crt/CyborgKitty)
 
 [Status](#status) · [Screenshots](#screenshots) · [How it works](#how-it-works) · [Building from source](#building-from-source) · [Roadmap](#roadmap) · [Credits](#credits)
@@ -152,6 +153,15 @@ F1 opens the settings menu.
 2. **Launcher and museum**: pick your ISO, build, play, and browse the game's files, like Ocean Crab and Cyborg Kitty.
 3. **Make it nice**: high resolution, widescreen, 60 FPS, controller remapping, and maybe local co-op (the game has
    drop-in co-op on other consoles).
+
+## Crab Recomps
+
+Spooky Cerberus is part of **[Crab Recomps](https://github.com/topics/crab-recomps)**, a family of static PSP recompilations built on Ocean Crab's runtime:
+
+- **[Ocean Crab](https://github.com/nikita-crt/OceanCrab)** — *SpongeBob's Truth or Square*
+- **[Cyborg Kitty](https://github.com/nikita-crt/CyborgKitty)** — *Rengoku II: The Stairway to H.E.A.V.E.N.*
+- **Spooky Cerberus** — *LEGO Harry Potter: Years 1-4* (this repo)
+- **[Gay Unicorn](https://github.com/nikita-crt/GayUnicorn)** — *Peggle*
 
 ## Credits
 
