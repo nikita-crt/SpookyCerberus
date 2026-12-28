@@ -13,7 +13,7 @@
 #include <string>
 
 #ifndef SPONGEBOB_ANALYSIS_DIR
-#define SPONGEBOB_ANALYSIS_DIR "profiles/spongebob/analysis"
+#define SPONGEBOB_ANALYSIS_DIR "profiles/legohp/analysis"
 #endif
 
 namespace spongebob {

@@ -1,4 +1,4 @@
-# Contributing to Ocean Crab
+# Contributing to Spooky Cerberus
 
 Thanks for helping! This project recompiles a commercial PSP game, so a few rules matter more than usual.
 
@@ -8,7 +8,7 @@ If you are new to the code, read [`docs/CODE_GUIDE.md`](docs/CODE_GUIDE.md) firs
 
 1. **Never commit game data.** That includes the EBOOT, ISO/CSO images, extracted assets, frame dumps and the generated AOT corpus (`profiles/*/generated/`, except `generated_units.hpp`). They are git-ignored; keep it that way.
 2. **Never copy code from incompatible licenses.** The project is MIT. Emulators such as PPSSPP (GPL) are fine as a *behavioral reference*, but do not paste or adapt their source. See [`docs/SOURCE_PROVENANCE.md`](docs/SOURCE_PROVENANCE.md).
-3. **Keep the framework game-neutral.** Addresses and behavior specific to SpongeBob belong in `profiles/spongebob/`, not in `src/`, `include/` or `tools/`.
+3. **Keep the framework game-neutral.** Addresses and behavior specific to LEGO Harry Potter: Years 1-4 belong in `profiles/legohp/`, not in `src/`, `include/` or `tools/`.
 
 ## Code generator changes
 

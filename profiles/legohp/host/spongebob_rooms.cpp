@@ -31,6 +31,9 @@ using socket_t = int;
 constexpr socket_t kNoSocket = -1;
 #endif
 
+#ifndef SPOOKYCERBERUS_VERSION
+#define SPOOKYCERBERUS_VERSION "dev"
+#endif
 #ifndef OCEANCRAB_ROOM_SERVER
 #define OCEANCRAB_ROOM_SERVER ""
 #endif
@@ -185,8 +188,8 @@ RoomReply room_request(const std::string &path) {
         return reply;
     }
     // HTTP/1.0: the answer is never chunked, and ends when the server closes.
-    const std::string request = "GET " + path + " HTTP/1.0\r\nHost: " + url->host + "\r\nUser-Agent: OceanCrab/" +
-                                OCEANCRAB_VERSION + "\r\nAccept: text/plain\r\n\r\n";
+    const std::string request = "GET " + path + " HTTP/1.0\r\nHost: " + url->host + "\r\nUser-Agent: SpookyCerberus/" +
+                                SPOOKYCERBERUS_VERSION + "\r\nAccept: text/plain\r\n\r\n";
     std::string answer;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kTimeoutMs);
     if (send(s, request.data(), static_cast<int>(request.size()), 0) == static_cast<int>(request.size())) {

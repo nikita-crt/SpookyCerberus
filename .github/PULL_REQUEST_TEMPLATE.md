@@ -15,4 +15,4 @@
 
 - [ ] No game files, assets or generated code are included
 - [ ] Code generator changes were discussed in an issue first
-- [ ] Game-specific code stays in `profiles/spongebob/`
+- [ ] Game-specific code stays in `profiles/legohp/`

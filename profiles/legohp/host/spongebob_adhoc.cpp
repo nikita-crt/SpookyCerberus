@@ -67,6 +67,9 @@ using Group = std::array<char, 8>;
 constexpr std::uint16_t kDefaultPort = kAdhocDefaultPort;
 constexpr std::uint32_t kMagic = 0x4841434Fu;  // "OCAH"
 constexpr std::uint8_t kVersion = 2u;  // 2: PTP and game mode (Spooky Cerberus)
+#ifndef SPOOKYCERBERUS_VERSION
+#define SPOOKYCERBERUS_VERSION "dev"
+#endif
 
 // sceNetAdhoc error codes.
 constexpr std::uint32_t kErrorWouldBlock = 0x80410709u;
@@ -521,7 +524,7 @@ void room_poll(State &s) {
         if (const auto lan = local_address()) endpoints += (endpoints.empty() ? "" : ",") + endpoint_text({*lan, htons(port)});
         const std::string self = "eps=" + endpoints + "&port=" + std::to_string(port);
         // Its own "version": a mini games room is not a co-op one.
-        const std::string who = "v=" + url_encode(std::string(OCEANCRAB_VERSION) + "+mini") + "&name=" + url_encode(s.name) + "&";
+        const std::string who = "v=" + url_encode("sc-" + std::string(SPOOKYCERBERUS_VERSION)) + "&name=" + url_encode(s.name) + "&";
         const std::string path = s.mode == AdhocMode::Host ? "/host?" + who + self : "/join?code=" + s.code + "&" + who + self;
         s.request = std::async(std::launch::async, [path] { return room_request(path); });
         s.room_step = RoomStep::Registering;

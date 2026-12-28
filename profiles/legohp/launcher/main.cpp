@@ -3123,7 +3123,7 @@ void Window::frame() {
         // SPOOKYCERBERUS_SHOT_NOTES: open "What's new" at once (tests, with SPOOKYCERBERUS_SHOT).
         if (update_step_ == UpdateStep::Available && std::getenv("SPOOKYCERBERUS_SHOT_NOTES") != nullptr) open_notes_ = true;
         // The game's F1 menu tells the player too.
-        if (update_step_ == UpdateStep::Available) set_default_environment("OCEANCRAB_UPDATE_AVAILABLE", release_.version.c_str());
+        if (update_step_ == UpdateStep::Available) set_default_environment("CRAB_UPDATE_AVAILABLE", release_.version.c_str());
     }
     if (was_busy_ && !worker_.busy()) {
         message_ = worker_.error;

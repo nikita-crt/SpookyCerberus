@@ -492,7 +492,7 @@ void draw_menu_bar() {
         ImGui::TextDisabled("Spooky Cerberus " SPOOKYCERBERUS_VERSION);
         ImGui::TextDisabled("LEGO Harry Potter: Years 1-4, native PC recomp");
         // Set by the launcher when it found a newer release (launcher/update.hpp).
-        if (const char *update = std::getenv("OCEANCRAB_UPDATE_AVAILABLE"); update != nullptr && *update != '\0')
+        if (const char *update = std::getenv("CRAB_UPDATE_AVAILABLE"); update != nullptr && *update != '\0')
             ImGui::TextColored(ImVec4(1.f, 0.85f, 0.4f, 1.f), "Spooky Cerberus %s is available: quit, and update it from the launcher.",
                                update);
         if (discord_available()) {  // only in builds with Spooky Cerberus's Discord application
