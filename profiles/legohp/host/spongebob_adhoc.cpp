@@ -683,7 +683,7 @@ void send_ptp_reply(State &s, const PtpPacket &to, std::uint8_t kind) {
 
 PtpSocket *ptp_connection(State &s, const PtpPacket &packet) {
     for (auto &[id, socket] : s.ptp)
-        if (!socket.listening && socket.port == packet.destination_port && socket.remote == packet.source &&
+        if (!socket.listening && socket.step != PtpSocket::Step::Gone && socket.port == packet.destination_port && socket.remote == packet.source &&
             socket.remote_port == packet.source_port)
             return &socket;
     return nullptr;
@@ -734,7 +734,7 @@ void on_ptp(State &s, const PtpPacket &packet, const std::uint8_t *payload, std:
             socket->incoming.insert(socket->incoming.end(), payload, payload + size);
             ++socket->expected;
         }
-        send_ptp(s, *socket, kPtpAck, 0u, socket->expected - 1u);  // what arrived so far, in order
+        if (socket->expected > 0u) send_ptp(s, *socket, kPtpAck, 0u, socket->expected - 1u);  // what arrived so far, in order
         return;
     case kPtpAck:
         if (socket == nullptr) return;
