@@ -65,7 +65,7 @@ endif()
 install(TARGETS SpookyCerberus RUNTIME DESTINATION ${LAUNCHER_BIN})
 # ARCHIVE (Windows): what the compiled game links against.
 install(TARGETS LegoHPNative psp_recomp RUNTIME DESTINATION ${LAUNCHER_ENGINE} ARCHIVE DESTINATION ${LAUNCHER_ENGINE})
-install(DIRECTORY ${CMAKE_SOURCE_DIR}/include/psprecomp DESTINATION ${LAUNCHER_SHARE}/include)
+install(DIRECTORY ${CMAKE_SOURCE_DIR}/crab-core/include/psprecomp DESTINATION ${LAUNCHER_SHARE}/include)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/game-flags.txt DESTINATION ${LAUNCHER_SHARE})
 install(FILES logo.bmp icon.bmp DESTINATION ${LAUNCHER_SHARE})
 install(FILES ${imgui_SOURCE_DIR}/misc/fonts/Roboto-Medium.ttf DESTINATION ${LAUNCHER_SHARE})
